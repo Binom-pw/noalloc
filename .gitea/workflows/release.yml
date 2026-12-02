@@ -79,7 +79,7 @@ jobs:
           set -euo pipefail
           ./gradlew publish --no-daemon --stacktrace \
             "-Pversion=${{ steps.ver.outputs.version }}" \
-            "-Pbinom.repo.url=${BINOM_REPO_URL}" \
+            "-Pbinom.repo.url=${BINOM_REPO_URL:-http://192.168.76.117/repository/caffeine/}" \
             "-Pbinom.repo.user=${BINOM_REPO_USER}" \
             "-Pbinom.repo.password=${BINOM_REPO_PASSWORD}"
 
@@ -91,7 +91,7 @@ jobs:
         run: |
           set -euo pipefail
           V="${{ steps.ver.outputs.version }}"
-          B="http://nexus.xx/repository/caffeine/pw/binom/noalloc"
+          B="http://192.168.76.117/repository/caffeine/pw/binom/noalloc"
           for A in noalloc-api noalloc-plugin; do
             URL="$B/$A/$V/$A-$V.pom"
             CODE=$(curl -s -o /dev/null -w "%{http_code}" -u "$BINOM_REPO_USER:$BINOM_REPO_PASSWORD" "$URL")

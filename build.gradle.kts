@@ -10,7 +10,7 @@ if (version == "unspecified") {
 }
 
 // Креды и URL Nexus — только из свойств (CI-переменные). Никакого хардкода.
-val binomRepoUrl = (findProperty("binom.repo.url") ?: "http://nexus.xx/repository/caffeine/").toString()
+val binomRepoUrl = (findProperty("binom.repo.url") ?: "http://192.168.76.117/repository/caffeine/").toString()
 val binomRepoUser = (findProperty("binom.repo.user") as String? ?: "")
 val binomRepoPassword = (findProperty("binom.repo.password") as String? ?: "")
 

@@ -27,7 +27,7 @@ Published to the internal **Nexus** (`caffeine`), version `0.0.2`. Group — `pw
 ```kotlin
 repositories {
     maven {
-        url = "http://nexus.xx/repository/caffeine/"   // nexus.xx = 192.168.76.117
+        url = "http://192.168.76.117/repository/caffeine/"   // 192.168.76.117
         isAllowInsecureProtocol = true                 // plain HTTP
     }
 }
@@ -63,7 +63,7 @@ konanc -Xplugin=noalloc-plugin-0.0.2.jar -l noalloc-api.klib -opt -o app App.kt
 Latest version:
 
 ```bash
-curl -s "http://nexus.xx/service/rest/v1/search?repository=caffeine&group=pw.binom.noalloc" \
+curl -s "http://192.168.76.117/service/rest/v1/search?repository=caffeine&group=pw.binom.noalloc" \
   | grep -oE '"version":"[^"]+"'
 ```
 
