@@ -1,0 +1,186 @@
+package noalloc
+
+import org.jetbrains.kotlin.fir.FirElement
+import org.jetbrains.kotlin.fir.FirSession
+import org.jetbrains.kotlin.fir.declarations.FirNamedFunction
+import org.jetbrains.kotlin.fir.declarations.hasAnnotation
+import org.jetbrains.kotlin.fir.declarations.toAnnotationClassIdSafe
+import org.jetbrains.kotlin.fir.expressions.*
+import org.jetbrains.kotlin.fir.references.FirResolvedNamedReference
+import org.jetbrains.kotlin.fir.resolve.providers.symbolProvider
+import org.jetbrains.kotlin.fir.symbols.SymbolInternals
+import org.jetbrains.kotlin.fir.symbols.impl.*
+import org.jetbrains.kotlin.fir.visitors.FirVisitorVoid
+import org.jetbrains.kotlin.name.CallableId
+import org.jetbrains.kotlin.name.ClassId
+import org.jetbrains.kotlin.name.FqName
+import org.jetbrains.kotlin.name.Name
+
+/**
+ * Ядро анализа: отвечает на вопрос «аллоцирует ли это тело в GC-кучу».
+ *
+ * Уровни доверия:
+ *  0. примитив / value class / примитивный массив — стек, аллокации нет;
+ *  1. локальный объект, не покидающий кадр — стек (см. LocalEscapeAnalysis);
+ *  2. inline-функция с чистым телом — тело вставится, вызова не будет;
+ *  3. функция с меткой @NoAlloc / суффиксом NoAlloc / @Suppress — доверяем обещанию;
+ *  ∞. всё остальное — аллокация.
+ */
+internal class AllocAnalysis(private val session: FirSession) {
+
+    /** Кеш: «тело этой функции чисто». Ключ — CallableId. */
+    private val cleanBody = mutableMapOf<CallableId, Boolean>()
+    private val inProgress = mutableSetOf<CallableId>()
+
+    data class Violation(val element: FirElement, val reason: String)
+
+    @OptIn(SymbolInternals::class)
+    fun analyzeBody(body: FirBlock, depth: Int = 0): List<Violation> {
+        val out = mutableListOf<Violation>()
+        val nonEscaping = LocalEscapeAnalysis(body).analyze().allocations
+
+        body.accept(object : FirVisitorVoid() {
+            override fun visitElement(element: FirElement) = element.acceptChildren(this)
+
+            override fun visitFunctionCall(functionCall: FirFunctionCall) {
+                val ref = functionCall.calleeReference as? FirResolvedNamedReference
+                when (val symbol = ref?.resolvedSymbol) {
+                    is FirConstructorSymbol -> {
+                        if (symbol !in nonEscaping) {
+                            constructorProblem(symbol)?.let { out.add(Violation(functionCall, it)) }
+                        }
+                    }
+
+                    is FirNamedFunctionSymbol -> {
+                        calleeProblem(symbol, depth)?.let { out.add(Violation(functionCall, it)) }
+                    }
+
+                    else -> Unit
+                }
+                functionCall.acceptChildren(this)
+            }
+
+            override fun visitStringConcatenationCall(call: FirStringConcatenationCall) {
+                // "abc" + "def" свёртывается в константу — аллокации нет.
+                val allLiteral = call.argumentList.arguments.all {
+                    it is FirLiteralExpression ||
+                        (it is FirNamedArgumentExpression && it.expression is FirLiteralExpression)
+                }
+                if (!allLiteral) {
+                    out.add(Violation(call, "интерполяция/конкатенация строк создаёт StringBuilder в куче"))
+                }
+                call.acceptChildren(this)
+            }
+
+            override fun visitAnonymousFunction(anonymousFunction: org.jetbrains.kotlin.fir.declarations.FirAnonymousFunction) {
+                out.add(Violation(anonymousFunction, "лямбда создаёт объект-замыкание в куче"))
+                anonymousFunction.acceptChildren(this)
+            }
+        })
+        return out
+    }
+
+    /** Конструктор: value class и примитивы — не аллокация. */
+    @OptIn(SymbolInternals::class)
+    private fun constructorProblem(symbol: FirConstructorSymbol): String? {
+        val classId = symbol.callableId.classId ?: return null
+        val fq = classId.asString()
+        if (fq in STACK_ONLY_CLASSES) return null
+
+        val classSymbol = session.symbolProvider.getClassLikeSymbolByClassId(classId) as? FirRegularClassSymbol
+        val fir = classSymbol?.fir
+        if (fir != null) {
+            if (fir.status.isValue) return null
+            if (fir.status.isInline) return null
+        }
+        if (symbol.fir.status.isInline) return null
+        return "конструктор $fq создаёт объект в куче (не value class и не inline)"
+    }
+
+    /** Вызов функции. */
+    @OptIn(SymbolInternals::class)
+    private fun calleeProblem(symbol: FirNamedFunctionSymbol, depth: Int): String? {
+        val calleeId = symbol.callableId.asSingleFqName().asString()
+        if (calleeId in SAFE_CALLS) return null
+
+        val fir = symbol.fir
+        if (isMarked(fir)) return null
+
+        // inline: вызова не останется, всё решает тело. Разбираем рекурсивно.
+        if (fir.status.isInline) {
+            if (depth >= MAX_INLINE_DEPTH) return "inline-функция $calleeId: слишком глубокая вложенность"
+            return if (bodyIsClean(fir, depth + 1)) null
+            else "inline-функция $calleeId содержит аллокации в теле"
+        }
+
+        return "вызов $calleeId не помечен @NoAlloc (или суффиксом NoAlloc)"
+    }
+
+    @OptIn(SymbolInternals::class)
+    private fun bodyIsClean(fir: FirNamedFunction, depth: Int): Boolean {
+        val id = fir.symbol.callableId
+        cleanBody[id]?.let { return it }
+        if (!inProgress.add(id)) return false     // рекурсия: осторожно, считаем грязным
+        val body = fir.body
+        val clean = if (body == null) false else analyzeBody(body, depth).isEmpty()
+        inProgress.remove(id)
+        cleanBody[id] = clean
+        return clean
+    }
+
+    @OptIn(SymbolInternals::class)
+    internal fun isMarked(fir: FirNamedFunction): Boolean {
+        if (fir.name.asString().endsWith("NoAlloc")) return true
+        if (fir.hasAnnotation(NO_ALLOC_CLASS_ID, session)) return true
+        if (fir.annotations.any { it.toAnnotationClassIdSafe(session) == NO_ALLOC_CLASS_ID }) return true
+        return hasNoAllocSuppress(fir)
+    }
+
+    @OptIn(SymbolInternals::class)
+    private fun hasNoAllocSuppress(declaration: FirNamedFunction): Boolean {
+        val suppress = declaration.annotations.firstOrNull {
+            it.toAnnotationClassIdSafe(session) == SUPPRESS_CLASS_ID
+        } ?: return false
+        val argExpr = suppress.argumentMapping.mapping.values.firstOrNull() ?: return false
+        val vararg = argExpr as? FirVarargArgumentsExpression ?: return false
+        return vararg.arguments.any {
+            (it as? FirLiteralExpression)?.value == "NoAlloc" ||
+                (it as? FirLiteralExpression)?.value == "NO_ALLOC_VIOLATION"
+        }
+    }
+
+    companion object {
+        const val MAX_INLINE_DEPTH = 8
+
+        val NO_ALLOC_CLASS_ID = ClassId(FqName("noalloc"), Name.identifier("NoAlloc"))
+        val SUPPRESS_CLASS_ID = ClassId(FqName("kotlin"), Name.identifier("Suppress"))
+
+        /** Классы, инстансы которых живут только на стеке. */
+        val STACK_ONLY_CLASSES = setOf(
+            "kotlin.Int", "kotlin.Long", "kotlin.Short", "kotlin.Byte", "kotlin.Char",
+            "kotlin.Boolean", "kotlin.Float", "kotlin.Double", "kotlin.Unit", "kotlin.Nothing",
+            "kotlin.UInt", "kotlin.ULong", "kotlin.UShort", "kotlin.UByte",
+        )
+
+        /** Чистые функции рантайма: не аллоцируют в кучу под GC. */
+        val SAFE_CALLS = setOf(
+            "kotlin.Int.plus", "kotlin.Int.minus", "kotlin.Int.times", "kotlin.Int.div", "kotlin.Int.rem",
+            "kotlin.Long.plus", "kotlin.Long.minus", "kotlin.Long.times", "kotlin.Long.div", "kotlin.Long.rem",
+            "kotlin.Int.and", "kotlin.Int.or", "kotlin.Int.xor", "kotlin.Int.shl", "kotlin.Int.shr", "kotlin.Int.ushr",
+            "kotlin.Long.and", "kotlin.Long.or", "kotlin.Long.xor", "kotlin.Long.shl", "kotlin.Long.shr", "kotlin.Long.ushr",
+            "kotlin.Int.compareTo", "kotlin.Long.compareTo", "kotlin.Int.unaryMinus", "kotlin.Long.unaryMinus",
+            "kotlin.Boolean.and", "kotlin.Boolean.or", "kotlin.Boolean.not",
+            "kotlin.Int.toLong", "kotlin.Int.toDouble", "kotlin.Int.toFloat", "kotlin.Int.toShort",
+            "kotlin.Long.toInt", "kotlin.Long.toDouble", "kotlin.Long.toFloat",
+            "kotlin.Double.toInt", "kotlin.Double.toLong", "kotlin.Float.toInt",
+            "kotlin.Int.toByte", "kotlin.Char.code", "kotlin.Int.toChar",
+            "kotlin.Int.inc", "kotlin.Int.dec", "kotlin.Long.inc", "kotlin.Long.dec",
+            "kotlin.Int.floorDiv", "kotlin.Long.floorDiv", "kotlin.Int.mod", "kotlin.Long.mod",
+            "kotlin.IntArray.get", "kotlin.IntArray.set", "kotlin.LongArray.get", "kotlin.LongArray.set",
+            "kotlin.ByteArray.get", "kotlin.ByteArray.set", "kotlin.DoubleArray.get", "kotlin.DoubleArray.set",
+            "kotlin.FloatArray.get", "kotlin.FloatArray.set", "kotlin.CharArray.get", "kotlin.CharArray.set",
+            "kotlin.ShortArray.get", "kotlin.ShortArray.set",
+            "kotlin.BooleanArray.get", "kotlin.BooleanArray.set",
+        )
+    }
+}

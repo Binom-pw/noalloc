@@ -1,0 +1,108 @@
+# Публикация noalloc в домашний Nexus (caffeine).
+#
+# Триггер — ОБЪЕКТ РЕЛИЗА в Gitea (`release: published`), не голый тег:
+# `git push --tags` публикацию НЕ запускает.
+#
+# Проект JVM-only (плагин компилятора + аннотация), Apple-klib нет — linux-раннер полноценен.
+
+name: release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LANG: C.UTF-8
+  LC_ALL: C.UTF-8
+
+jobs:
+  build:
+    name: Publish to Nexus
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: "21"
+          distribution: temurin
+
+      - name: Resolve version
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="${{ gitea.ref_name }}"
+          case "$V" in refs/*|main|"") echo "::error::нужен тег релиза"; exit 1;; esac
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "Версия: $V"
+
+      - name: Test
+        shell: bash
+        run: ./gradlew :noalloc-plugin:test --no-daemon --stacktrace
+
+      - name: Verify test count
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob, sys, xml.etree.ElementTree as ET
+          t = f = e = s = 0
+          for p in glob.glob('noalloc-plugin/build/test-results/test/*.xml'):
+              r = ET.parse(p).getroot()
+              t += int(r.get('tests') or 0); f += int(r.get('failures') or 0)
+              e += int(r.get('errors') or 0); s += int(r.get('skipped') or 0)
+          print(f'tests={t} failures={f} errors={e} skipped={s}')
+          if t == 0:
+              print('::error::тестов не найдено'); sys.exit(1)
+          if f or e:
+              print('::error::тесты упали'); sys.exit(1)
+          if s:
+              print('::error::часть тестов пропущена'); sys.exit(1)
+          PY
+
+      - name: Publish to caffeine
+        shell: bash
+        env:
+          BINOM_REPO_URL: ${{ vars.BINOM_REPO_URL }}
+          BINOM_REPO_USER: ${{ vars.BINOM_REPO_USER }}
+          BINOM_REPO_PASSWORD: ${{ vars.BINOM_REPO_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ./gradlew publish --no-daemon --stacktrace \
+            "-Pversion=${{ steps.ver.outputs.version }}" \
+            "-Pbinom.repo.url=${BINOM_REPO_URL}" \
+            "-Pbinom.repo.user=${BINOM_REPO_USER}" \
+            "-Pbinom.repo.password=${BINOM_REPO_PASSWORD}"
+
+      - name: Verify artifacts in Nexus
+        shell: bash
+        env:
+          BINOM_REPO_USER: ${{ vars.BINOM_REPO_USER }}
+          BINOM_REPO_PASSWORD: ${{ vars.BINOM_REPO_PASSWORD }}
+        run: |
+          set -euo pipefail
+          V="${{ steps.ver.outputs.version }}"
+          B="http://nexus.xx/repository/caffeine/pw/binom/noalloc"
+          for A in noalloc-api noalloc-plugin; do
+            URL="$B/$A/$V/$A-$V.pom"
+            CODE=$(curl -s -o /dev/null -w "%{http_code}" -u "$BINOM_REPO_USER:$BINOM_REPO_PASSWORD" "$URL")
+            echo "$A: $CODE"
+            if [ "$CODE" != "200" ]; then echo "::error::$A не лёг в Nexus"; exit 1; fi
+          done
+          echo "OK: оба артефакта в реестре"
+
+      - name: Dist zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: noalloc-plugin-dist
+          path: noalloc-plugin/build/dist/*.zip
+          if-no-files-found: warn
