@@ -69,17 +69,20 @@ jobs:
               print('::error::часть тестов пропущена'); sys.exit(1)
           PY
 
+      # ⚠️ URL задаётся ЛИТЕРАЛОМ, не из vars.BINOM_REPO_URL.
+      # Глобальная переменная Gitea (owner_id=0) содержит http://nexus.xx/...,
+      # а на раннере внутренняя DNS-зона не резолвится — прогон 2919 упал
+      # с "nexus.xx: Name or service not known". IP работает всегда.
       - name: Publish to caffeine
         shell: bash
         env:
-          BINOM_REPO_URL: ${{ vars.BINOM_REPO_URL }}
           BINOM_REPO_USER: ${{ vars.BINOM_REPO_USER }}
           BINOM_REPO_PASSWORD: ${{ vars.BINOM_REPO_PASSWORD }}
         run: |
           set -euo pipefail
           ./gradlew publish --no-daemon --stacktrace \
             "-Pversion=${{ steps.ver.outputs.version }}" \
-            "-Pbinom.repo.url=${BINOM_REPO_URL:-http://192.168.76.117/repository/caffeine/}" \
+            "-Pbinom.repo.url=http://192.168.76.117/repository/caffeine/" \
             "-Pbinom.repo.user=${BINOM_REPO_USER}" \
             "-Pbinom.repo.password=${BINOM_REPO_PASSWORD}"
 
