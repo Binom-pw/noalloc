@@ -20,8 +20,10 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
-    // Фикстуры-исходники читаются из ресурсов теста.
-    systemProperty("noalloc.fixtures", layout.projectDirectory.dir("src/test/fixtures").asFile.absolutePath)
+    // Тесты гоняют настоящий K2JVMCompiler с плагином, поэтому нужны СОБРАННЫЕ jar'ы.
+    dependsOn(tasks.named("jar"), project(":noalloc-api").tasks.named("jar"))
+    systemProperty("noalloc.apiJar", project(":noalloc-api").layout.buildDirectory.file("libs/noalloc-api-${project.version}.jar").get().asFile.absolutePath)
+    systemProperty("noalloc.pluginJar", layout.buildDirectory.file("libs/noalloc-plugin-${project.version}.jar").get().asFile.absolutePath)
 }
 
 publishing {

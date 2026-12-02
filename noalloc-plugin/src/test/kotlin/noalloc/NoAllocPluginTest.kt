@@ -32,15 +32,15 @@ class NoAllocPluginTest {
         return output
     }
 
-    private fun apiJar(): File = locateArtifact("noalloc-api", "jar")
-    private fun pluginJar(): File = locateArtifact("noalloc-plugin", "jar")
+    private fun apiJar(): File = File(
+        System.getProperty("noalloc.apiJar")
+            ?: error("не задано свойство noalloc.apiJar"),
+    ).also { require(it.exists()) { "нет jar аннотации: $it" } }
 
-    private fun locateArtifact(module: String, ext: String): File {
-        val root = File(System.getProperty("user.dir")).parentFile
-        val candidates = File(root, "$module/build/libs").listFiles { f -> f.name.endsWith(".$ext") } ?: emptyArray()
-        return candidates.firstOrNull { !it.name.contains("sources") }
-            ?: error("нет $module/build/libs/*.$ext — сначала соберите модуль")
-    }
+    private fun pluginJar(): File = File(
+        System.getProperty("noalloc.pluginJar")
+            ?: error("не задано свойство noalloc.pluginJar"),
+    ).also { require(it.exists()) { "нет jar плагина: $it" } }
 
     @Test
     fun `конструктор объекта в помеченной функции - ошибка`(@TempDir tmp: File) {
