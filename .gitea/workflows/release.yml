@@ -69,10 +69,21 @@ jobs:
               print('::error::часть тестов пропущена'); sys.exit(1)
           PY
 
-      # ⚠️ URL задаётся ЛИТЕРАЛОМ, не из vars.BINOM_REPO_URL.
-      # Глобальная переменная Gitea (owner_id=0) содержит http://nexus.xx/...,
-      # а на раннере внутренняя DNS-зона не резолвится — прогон 2919 упал
-      # с "nexus.xx: Name or service not known". IP работает всегда.
+      # ⚠️ Внутренняя DNS-зона с раннера не резолвится: nexus.xx даёт
+      # "Name or service not known" (прогон 2919). Сеть до 192.168.76.117 при
+      # этом есть. Поэтому резолв добавляем сами — а в конфиге остаётся имя,
+      # а не IP: политика проекта.
+      - name: Resolve internal DNS (nexus.xx)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! getent hosts nexus.xx >/dev/null 2>&1; then
+            echo "192.168.76.117 nexus.xx" | sudo tee -a /etc/hosts
+          fi
+          getent hosts nexus.xx
+          curl -s -o /dev/null -w "nexus.xx -> %{http_code} (%{remote_ip})\n" \
+            http://nexus.xx/repository/caffeine/
+
       - name: Publish to caffeine
         shell: bash
         env:
@@ -82,7 +93,7 @@ jobs:
           set -euo pipefail
           ./gradlew publish --no-daemon --stacktrace \
             "-Pversion=${{ steps.ver.outputs.version }}" \
-            "-Pbinom.repo.url=http://192.168.76.117/repository/caffeine/" \
+            "-Pbinom.repo.url=http://nexus.xx/repository/caffeine/" \
             "-Pbinom.repo.user=${BINOM_REPO_USER}" \
             "-Pbinom.repo.password=${BINOM_REPO_PASSWORD}"
 
@@ -94,7 +105,7 @@ jobs:
         run: |
           set -euo pipefail
           V="${{ steps.ver.outputs.version }}"
-          B="http://192.168.76.117/repository/caffeine/pw/binom/noalloc"
+          B="http://nexus.xx/repository/caffeine/pw/binom/noalloc"
           for A in noalloc-api noalloc-plugin; do
             URL="$B/$A/$V/$A-$V.pom"
             CODE=$(curl -s -o /dev/null -w "%{http_code}" -u "$BINOM_REPO_USER:$BINOM_REPO_PASSWORD" "$URL")
