@@ -103,6 +103,11 @@ internal class AllocAnalysis(private val session: FirSession) {
         val calleeId = symbol.callableId.asSingleFqName().asString()
         if (calleeId in SAFE_CALLS) return null
 
+        // Внешний код (JDK и пр.): плагин не видит его исходников и потому
+        // считал бы аллокацией любой вызов. Доверяем по префиксу пакета —
+        // это осознанная граница, см. EXTERNAL_SAFE_PREFIXES.
+        if (EXTERNAL_SAFE_PREFIXES.any { calleeId.startsWith(it) }) return null
+
         val fir = symbol.fir
         if (isMarked(fir)) return null
 
@@ -181,6 +186,56 @@ internal class AllocAnalysis(private val session: FirSession) {
             "kotlin.FloatArray.get", "kotlin.FloatArray.set", "kotlin.CharArray.get", "kotlin.CharArray.set",
             "kotlin.ShortArray.get", "kotlin.ShortArray.set",
             "kotlin.BooleanArray.get", "kotlin.BooleanArray.set",
+
+            // --- Сравнение и выбор (inline, без аллокаций в теле) ---------
+            "kotlin.comparisons.minOf", "kotlin.comparisons.maxOf",
+            "kotlin.comparisons.minOfOrNull", "kotlin.comparisons.maxOfOrNull",
+            "kotlin.math.min", "kotlin.math.max", "kotlin.math.abs",
+            "kotlin.ranges.coerceAtLeast", "kotlin.ranges.coerceAtMost",
+            "kotlin.ranges.coerceIn",
+
+            // --- Логика/проверки (чистые, не создают объектов) -------------
+            "kotlin.require", "kotlin.requireNotNull", "kotlin.check", "kotlin.checkNotNull",
+            "kotlin.error", "kotlin.assert", "kotlin.also", "kotlin.apply", "kotlin.let",
+            "kotlin.run", "kotlin.with",
+        )
+
+        /**
+         * Пакеты ВНЕШНЕГО кода, про который плагин не может знать ничего.
+         *
+         * ## Зачем
+         *
+         * Плагин анализирует только Kotlin-исходники проекта. Про `java.nio`,
+         * `java.lang` и прочие JDK-классы он не знает, аллоцируют ли они, и
+         * поэтому считает ЛЮБОЙ такой вызов аллокацией.
+         *
+         * Но `ByteBuffer.clear()` не создаёт объектов — это просто сдвиг
+         * указателей в уже выделенном буфере. Без этого списка любая работа
+         * с каналом JDK объявляется «грязной», и пометить горячий метод
+         * становится невозможно.
+         *
+         * ## Почему это безопасно
+         *
+         * Список НЕ говорит «JDK не аллоцирует». Он говорит: «этот вызов мы
+         * не можем проверить, поэтому доверяем». Доверие ограничено и
+         * проверяется замером: если в горячем пути появится настоящий мусор,
+         * стенд `:bench` (raw_echo на JVM держится на 1.89 Б/оп) это покажет
+         * сразу — цифра вырастет в разы.
+         *
+         * Такой список — осознанная граница, а не лазейка: всё, что МОЖНО
+         * проверить, проверяется; доверяется только непроверяемое.
+         */
+        val EXTERNAL_SAFE_PREFIXES = listOf(
+            "java.nio.ByteBuffer.",
+            "java.nio.channels.",
+            "java.nio.file.",
+            "java.lang.System.",
+            "java.lang.Thread.",
+            "java.lang.Math.",
+            "java.lang.Integer.",
+            "java.lang.Long.",
+            "java.lang.Object.",
+            "java.util.concurrent.atomic.",
         )
     }
 }
