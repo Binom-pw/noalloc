@@ -52,7 +52,7 @@ Kotlin/Native уже умеет класть объекты на стек чер
 
 ## Подключение
 
-Опубликовано в домашний **Nexus** (`caffeine`), версия `0.0.8`. Группа — `pw.binom.noalloc`.
+Опубликовано в домашний **Nexus** (`caffeine`), версия `0.0.9`. Группа — `pw.binom.noalloc`.
 
 ```kotlin
 // build.gradle.kts
@@ -71,9 +71,9 @@ val noallocPlugin: Configuration by configurations.creating
 
 dependencies {
     // Аннотация — только для компиляции, в рантайм не едет (Retention.BINARY).
-    compileOnly("pw.binom.noalloc:noalloc-api:0.0.8")
+    compileOnly("pw.binom.noalloc:noalloc-api:0.0.9")
     // Сам плагин — тоже только для компилятора.
-    noallocPlugin("pw.binom.noalloc:noalloc-plugin:0.0.8")
+    noallocPlugin("pw.binom.noalloc:noalloc-plugin:0.0.9")
 }
 
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
@@ -147,6 +147,16 @@ curl -s "http://nexus.xx/service/rest/v1/search?repository=caffeine&group=pw.bin
 | Суффикс имени | `fun hotNoAlloc(...)` | ничего, вообще без зависимостей |
 | `@Suppress` | `@Suppress("NoAlloc")` | ничего (штатный `kotlin.Suppress`) |
 | Аннотация | `@NoAlloc` | ничего (`Retention.BINARY`) |
+
+> **⚠️ `@Suppress("NoAlloc")` НЕ отключает проверку — он её ВКЛЮЧАЕТ.**
+>
+> Название обманчиво, потому что совпадает со штатной аннотацией подавления. В этом плагине
+> она означает «проверь меня»: `@Suppress("NoAlloc")` — третий способ **пометить функцию как
+> гарантирующую отсутствие аллокаций**, наравне с `@NoAlloc` и суффиксом имени. Есть отдельный
+> тест `Suppress NoAlloc тоже включает проверку`.
+>
+> Практическое следствие, на котором легко обжечься: попытка «заглушить» плагин через
+> `@Suppress("NoAlloc")` подписывает метод под проверку и даёт обратный эффект.
 
 Проверено: `strings` на собранном `kexe` — **0 вхождений** «NoAlloc»; бинарник с плагином
 и без плагина **побитово идентичен** (`sha256` совпадает). Плагин не меняет кодогенерацию.

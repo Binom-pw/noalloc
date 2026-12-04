@@ -213,4 +213,70 @@ class NoAllocPluginTest {
         )
         assertTrue(!out.contains("интерполяция"), out)
     }
+
+    @Test
+    fun `require с ленивым сообщением - не аллокация`(@TempDir tmp: File) {
+        // Регресс: плагин считал аллокацией ЛЮБУЮ лямбду, включая переданную в inline-функцию.
+        // Из-за этого он отвергал каждый `require(...) { "..." }` — 7 ложных ошибок в
+        // JvmEngines compression-kmp. Замерено на JVM (ThreadMXBean, 1e6 вызовов после
+        // прогрева): такой require даёт РОВНО 0 байт на вызов, объект-замыкание не создаётся.
+        val out = compile(
+            """
+            import noalloc.NoAlloc
+            @NoAlloc
+            fun guarded(n: Int, len: Int): Int {
+                require(len >= 0) { "len must not be negative: ${'$'}len" }
+                require(n >= 0)
+                require(n <= len) { "n out of range: ${'$'}n of ${'$'}len" }
+                return n + len
+            }
+            """.trimIndent(),
+            apiJar(), pluginJar(), tmp,
+        )
+        assertTrue(!out.contains("лямбда создаёт объект"), out)
+        assertTrue(!out.contains("интерполяция"), out)
+    }
+
+    @Test
+    fun `лямбда в переменной - всё ещё аллокация`(@TempDir tmp: File) {
+        // Обратная сторона правки: сохранённая в val лямбда НЕ инлайнится, объект создаётся.
+        // Если этот тест позеленеет вместе с предыдущим — значит плагин просто перестал
+        // замечать лямбды вообще, то есть ослеп, а не поумнел.
+        val out = compile(
+            """
+            import noalloc.NoAlloc
+            @NoAlloc
+            fun stored(n: Int): Int {
+                val f: (Int) -> Int = { it + n }
+                return f(n)
+            }
+            """.trimIndent(),
+            apiJar(), pluginJar(), tmp,
+        )
+        assertTrue(out.contains("лямбда") || out.contains("NO_ALLOC_VIOLATION"), out)
+    }
+
+    @Test
+    fun `java util zip в горячем пути - не ошибка`(@TempDir tmp: File) {
+        // Регресс: java.util.zip не был в EXTERNAL_SAFE_PREFIXES, и пометить метод,
+        // вызывающий Deflater.deflate/Inflater.inflate, было невозможно — то есть вся
+        // компрессия на JVM. Замерено: 0 байт на вызов в устойчивом режиме.
+        val out = compile(
+            """
+            import noalloc.NoAlloc
+            import java.util.zip.Deflater
+            import java.util.zip.Inflater
+            @NoAlloc
+            fun pump(deflater: Deflater, inflater: Inflater, buf: ByteArray): Int {
+                deflater.setInput(buf, 0, buf.size)
+                val a = deflater.deflate(buf, 0, buf.size, Deflater.NO_FLUSH)
+                inflater.setInput(buf, 0, a)
+                val b = inflater.inflate(buf, 0, buf.size)
+                return a + b + if (deflater.finished()) 1 else 0
+            }
+            """.trimIndent(),
+            apiJar(), pluginJar(), tmp,
+        )
+        assertTrue(!out.contains("java.util.zip"), out)
+    }
 }

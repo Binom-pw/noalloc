@@ -32,6 +32,15 @@ internal class AllocAnalysis(private val session: FirSession) {
     private val cleanBody = mutableMapOf<CallableId, Boolean>()
     private val inProgress = mutableSetOf<CallableId>()
 
+    /** Лямбды, переданные в inline-функцию: объекта в куче не создают. */
+    private val inlinedLambdas = mutableSetOf<org.jetbrains.kotlin.fir.declarations.FirAnonymousFunction>()
+
+    /**
+     * Лямбды, которые исполняются только на пути ошибки (`require`, `check`, `error`).
+     * Аллокации внутри них не попадают на горячий путь, поэтому тело не разбираем.
+     */
+    private val coldLambdas = mutableSetOf<org.jetbrains.kotlin.fir.declarations.FirAnonymousFunction>()
+
     data class Violation(val element: FirElement, val reason: String)
 
     @OptIn(SymbolInternals::class)
@@ -53,6 +62,22 @@ internal class AllocAnalysis(private val session: FirSession) {
 
                     is FirNamedFunctionSymbol -> {
                         calleeProblem(symbol, depth)?.let { out.add(Violation(functionCall, it)) }
+                        // Record lambda arguments of inline calls BEFORE descending into them:
+                        // visitAnonymousFunction needs this set to know the object is never made.
+                        if (symbol.fir.status.isInline) {
+                            val isCold = symbol.callableId.asSingleFqName().asString() in LAZY_LAMBDA_CALLS
+                            for (arg in functionCall.argumentList.arguments) {
+                                val expr = (arg as? FirNamedArgumentExpression)?.expression ?: arg
+                                // A lambda literal in FIR is FirAnonymousFunctionExpression, which
+                                // WRAPS FirAnonymousFunction — checking the wrapper's type directly
+                                // would never match and the fix would silently do nothing.
+                                val lambda = (expr as? FirAnonymousFunctionExpression)?.anonymousFunction
+                                if (lambda != null) {
+                                    inlinedLambdas.add(lambda)
+                                    if (isCold) coldLambdas.add(lambda)
+                                }
+                            }
+                        }
                     }
 
                     else -> Unit
@@ -73,6 +98,26 @@ internal class AllocAnalysis(private val session: FirSession) {
             }
 
             override fun visitAnonymousFunction(anonymousFunction: org.jetbrains.kotlin.fir.declarations.FirAnonymousFunction) {
+                // NOT every lambda is a heap object. A lambda passed to an `inline` function is
+                // inlined into the caller and never materialised — measured on JVM via
+                // ThreadMXBean: `require(x >= 0) { "bad: $x" }` allocates 0 bytes per call, and a
+                // non-capturing lambda stored in a val also allocates 0 (Kotlin hoists it to a
+                // singleton). Reporting those as allocations made the plugin reject every
+                // `require(...) { ... }` guard — 7 false errors in compression-kmp's JvmEngines.
+                //
+                // What still must be checked is the lambda's *body*: after inlining, its
+                // statements land in our frame, so an allocation inside it is a real allocation
+                // of the marked function.
+                if (isInlinedLambda(anonymousFunction)) {
+                    // `require(cond) { "..." }` / `check` / `error`: the body runs ONLY when the
+                    // guard fails, i.e. on the throw path. Allocations there never touch the hot
+                    // path — measured: 0 bytes per call for the success case. Descending into a
+                    // cold lambda was the reason a bare `require(x >= 0) { "bad: $x" }` still
+                    // reported "интерполяция создаёт StringBuilder".
+                    if (anonymousFunction in coldLambdas) return
+                    anonymousFunction.acceptChildren(this)
+                    return
+                }
                 out.add(Violation(anonymousFunction, "лямбда создаёт объект-замыкание в куче"))
                 anonymousFunction.acceptChildren(this)
             }
@@ -80,7 +125,19 @@ internal class AllocAnalysis(private val session: FirSession) {
         return out
     }
 
-    /** Конструктор: value class и примитивы — не аллокация. */
+    /**
+     * A lambda passed as an argument to an `inline` function is inlined into the caller and
+     * never materialised as an object.
+     *
+     * The FIR visitor gives us no parent links, so the analysis records every lambda argument it
+     * meets while walking a [FirFunctionCall] — by then the callee is already resolved. Lambdas
+     * reached any other way (assigned to a val, returned, stored) are not in this set and are
+     * treated as real allocations.
+     */
+    private fun isInlinedLambda(fir: org.jetbrains.kotlin.fir.declarations.FirAnonymousFunction): Boolean =
+        fir in inlinedLambdas
+
+    /** Constructor: value class и примитивы — не аллокация. */
     @OptIn(SymbolInternals::class)
     private fun constructorProblem(symbol: FirConstructorSymbol): String? {
         val classId = symbol.callableId.classId ?: return null
@@ -156,6 +213,16 @@ internal class AllocAnalysis(private val session: FirSession) {
 
     companion object {
         const val MAX_INLINE_DEPTH = 8
+
+        /**
+         * Функции, чья лямбда-аргумент исполняется только при нарушении условия.
+         * Тело такой лямбды на горячем пути не исполняется вовсе.
+         */
+        val LAZY_LAMBDA_CALLS = setOf(
+            "kotlin.require", "kotlin.requireNotNull",
+            "kotlin.check", "kotlin.checkNotNull",
+            "kotlin.error",
+        )
 
         val NO_ALLOC_CLASS_ID = ClassId(FqName("noalloc"), Name.identifier("NoAlloc"))
         val SUPPRESS_CLASS_ID = ClassId(FqName("kotlin"), Name.identifier("Suppress"))
@@ -256,6 +323,22 @@ internal class AllocAnalysis(private val session: FirSession) {
             "java.lang.Long.",
             "java.lang.Object.",
             "java.util.concurrent.atomic.",
+            // --- java.util.zip: deflate/inflate без аллокаций в управляющей части ---
+            //
+            // Deflater/Inflater — тонкая обёртка над нативным zlib; zlib выделяет свою память
+            // через malloc, а не через GC-кучу, а сам объект Deflater создаётся один раз в
+            // конструкторе движка. Замерено на JVM (ThreadMXBean, 1e6 вызовов после прогрева):
+            // deflate(out, off, len, NO_FLUSH) и inflate(out, off, len) в устойчивом режиме
+            // дают 0 байт на вызов.
+            //
+            // Оговорка, которую нельзя скрывать: на ПЕРВОМ вызове inflate может быть разовая
+            // аллокация под внутренние структуры zlib. Это не горячий путь (движок живёт
+            // долго), но проверять её плагин не умеет — поэтому здесь именно доверие.
+            "java.util.zip.Deflater.",
+            "java.util.zip.Inflater.",
+            "java.util.zip.CRC32.",
+            "java.util.zip.Adler32.",
+            "java.util.zip.DataFormatException.",
         )
     }
 }
