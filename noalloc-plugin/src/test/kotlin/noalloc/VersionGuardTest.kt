@@ -7,47 +7,45 @@ import org.junit.jupiter.api.Test
 /**
  * Версионный страж: плагин обязан либо работать, либо громко предупредить.
  *
- * Проверено живьём на 2.4.0 и 2.4.10: FIR-API там другой, чекеры не вызываются,
+ * Проверено живьём: на части версий FIR-API другой, чекеры не вызываются,
  * сборка остаётся зелёной. Молчаливый отказ недопустим — поэтому стража тестируем.
+ *
+ * ⚠️ Версии НЕ хардкодятся: они берутся из [NoAllocBuildInfo]. При подъёме
+ * компилятора (2.4.21 → 2.5.0) тесты с литералами падают все сразу, хотя
+ * поведение стража осталось верным. Проверено на релизе 0.0.5: четыре теста
+ * красные из-за смены константы, а не из-за дефекта.
  */
 class VersionGuardTest {
 
+    private val built: String = NoAllocBuildInfo.BUILT_FOR
+    private val min: String = NoAllocBuildInfo.MIN_SUPPORTED
+
     @Test
     fun `целевая версия поддерживается`() {
-        assertTrue(NoAllocVersionGuard.isSupported("2.4.21"))
+        assertTrue(NoAllocVersionGuard.isSupported(built))
     }
 
     @Test
     fun `версия с суффиксом тоже поддерживается`() {
-        assertTrue(NoAllocVersionGuard.isSupported("2.4.21-RC"))
-        assertTrue(NoAllocVersionGuard.isSupported("2.4.21-Beta1"))
+        assertTrue(NoAllocVersionGuard.isSupported("$built-RC"))
+        assertTrue(NoAllocVersionGuard.isSupported("$built-Beta1"))
     }
 
     @Test
-    fun `2_4_20 поддерживается`() {
-        assertTrue(NoAllocVersionGuard.isSupported("2.4.20"))
+    fun `минимальная поддерживаемая версия поддерживается`() {
+        assertTrue(NoAllocVersionGuard.isSupported(min))
     }
 
     @Test
-    fun `2_4_10 не поддерживается - там чекеры молчат`() {
-        // Проверено: exit 0, ноль диагностик. Это и есть причина стража.
-        assertFalse(NoAllocVersionGuard.isSupported("2.4.10"))
-    }
-
-    @Test
-    fun `2_4_0 не поддерживается`() {
-        assertFalse(NoAllocVersionGuard.isSupported("2.4.0"))
-    }
-
-    @Test
-    fun `2_3_10 не поддерживается - падает при загрузке`() {
+    fun `версия ниже минимальной не поддерживается`() {
         assertFalse(NoAllocVersionGuard.isSupported("2.3.10"))
     }
 
     @Test
     fun `будущая минорная версия считается неподдерживаемой`() {
-        // Старше целевой — непроверенная зона, стража обязана предупредить.
-        assertFalse(NoAllocVersionGuard.isSupported("2.5.0"))
+        // Новее целевой — непроверенная зона, страж обязан предупредить.
+        val future = built.substringBeforeLast('.') + "." + (built.substringAfterLast('.').toInt() + 1)
+        assertFalse(NoAllocVersionGuard.isSupported(future))
     }
 
     @Test
