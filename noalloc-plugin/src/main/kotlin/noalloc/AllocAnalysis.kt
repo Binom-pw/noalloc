@@ -174,6 +174,10 @@ internal class AllocAnalysis(private val session: FirSession) {
             "kotlin.Int.and", "kotlin.Int.or", "kotlin.Int.xor", "kotlin.Int.shl", "kotlin.Int.shr", "kotlin.Int.ushr",
             "kotlin.Long.and", "kotlin.Long.or", "kotlin.Long.xor", "kotlin.Long.shl", "kotlin.Long.shr", "kotlin.Long.ushr",
             "kotlin.Int.compareTo", "kotlin.Long.compareTo", "kotlin.Int.unaryMinus", "kotlin.Long.unaryMinus",
+            // Побитовое дополнение и унарные операции над примитивами: без inv()
+            // не пишется ни одна чек-сумма и ни один кодек (CRC, Adler, base64).
+            "kotlin.Int.inv", "kotlin.Long.inv", "kotlin.Int.unaryPlus", "kotlin.Long.unaryPlus",
+            "kotlin.Int.toUByte", "kotlin.Int.toUShort", "kotlin.Byte.toUByte", "kotlin.Short.toUShort",
             "kotlin.Boolean.and", "kotlin.Boolean.or", "kotlin.Boolean.not",
             "kotlin.Int.toLong", "kotlin.Int.toDouble", "kotlin.Int.toFloat", "kotlin.Int.toShort",
             "kotlin.Long.toInt", "kotlin.Long.toDouble", "kotlin.Long.toFloat",

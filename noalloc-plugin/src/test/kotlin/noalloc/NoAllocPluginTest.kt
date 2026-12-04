@@ -82,6 +82,29 @@ class NoAllocPluginTest {
     }
 
     @Test
+    fun `чек-сумма с inv и toInt - компилируется`(@TempDir tmp: File) {
+        // Регресс: Int.inv отсутствовал, а без него не написать CRC-32 (crc.inv()
+        // в конце) — то есть половину компрессионного кода. Поймано на compression-kmp.
+        val out = compile(
+            """
+            import noalloc.NoAlloc
+            @NoAlloc
+            fun crc(data: ByteArray, len: Int): Int {
+                var c = -1
+                var i = 0
+                while (i < len) {
+                    c = (c ushr 8) xor ((c xor data[i].toInt()) and 0xFF)
+                    i++
+                }
+                return c.inv()
+            }
+            """.trimIndent(),
+            apiJar(), pluginJar(), tmp,
+        )
+        assertTrue(!out.contains("NO_ALLOC_VIOLATION"), out)
+    }
+
+    @Test
     fun `чистая функция без аллокаций - компилируется`(@TempDir tmp: File) {
         val out = compile(
             """
