@@ -20,10 +20,10 @@ import org.jetbrains.kotlin.fir.extensions.FirExtensionRegistrarAdapter
  */
 internal object NoAllocBuildInfo {
     /** Версия Kotlin, против которой собран и протестирован плагин. */
-    const val BUILT_FOR: String = "2.4.21"
+    const val BUILT_FOR: String = "2.5.0"
 
     /** Минимальная версия, на которой FIR-API совместим с плагином. */
-    const val MIN_SUPPORTED: String = "2.4.20"
+    const val MIN_SUPPORTED: String = "2.5.0"
 }
 
 @OptIn(ExperimentalCompilerApi::class)
