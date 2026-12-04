@@ -105,6 +105,26 @@ class NoAllocPluginTest {
     }
 
     @Test
+    fun `буферизация через copyInto - компилируется`(@TempDir tmp: File) {
+        // Регресс: copyInto отсутствовал в SAFE_CALLS, и плагин отвергал любой
+        // промежуточный буфер — то есть весь streaming-код целиком.
+        val out = compile(
+            """
+            import noalloc.NoAlloc
+            @NoAlloc
+            fun transfer(src: ByteArray, dst: ByteArray, len: Int): Int {
+                if (len > dst.size) return 0
+                src.copyInto(dst, 0, 0, len)
+                dst.fill(0, len, dst.size)
+                return len
+            }
+            """.trimIndent(),
+            apiJar(), pluginJar(), tmp,
+        )
+        assertTrue(!out.contains("NO_ALLOC_VIOLATION"), out)
+    }
+
+    @Test
     fun `чистая функция без аллокаций - компилируется`(@TempDir tmp: File) {
         val out = compile(
             """

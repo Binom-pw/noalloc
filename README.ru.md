@@ -52,7 +52,7 @@ Kotlin/Native уже умеет класть объекты на стек чер
 
 ## Подключение
 
-Опубликовано в домашний **Nexus** (`caffeine`), версия `0.0.7`. Группа — `pw.binom.noalloc`.
+Опубликовано в домашний **Nexus** (`caffeine`), версия `0.0.8`. Группа — `pw.binom.noalloc`.
 
 ```kotlin
 // build.gradle.kts
@@ -71,9 +71,9 @@ val noallocPlugin: Configuration by configurations.creating
 
 dependencies {
     // Аннотация — только для компиляции, в рантайм не едет (Retention.BINARY).
-    compileOnly("pw.binom.noalloc:noalloc-api:0.0.7")
+    compileOnly("pw.binom.noalloc:noalloc-api:0.0.8")
     // Сам плагин — тоже только для компилятора.
-    noallocPlugin("pw.binom.noalloc:noalloc-plugin:0.0.7")
+    noallocPlugin("pw.binom.noalloc:noalloc-plugin:0.0.8")
 }
 
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
@@ -110,8 +110,8 @@ fun probeNoAlloc(n: Int): Long { val p = Probe(n); return sink(p).toLong() }
 ### Без Gradle — чистый kotlinc
 
 ```bash
-kotlinc -Xplugin=noalloc-plugin-0.0.7.jar \
-        -classpath noalloc-api-0.0.7.jar \
+kotlinc -Xplugin=noalloc-plugin-0.0.8.jar \
+        -classpath noalloc-api-0.0.8.jar \
         src -d out
 ```
 
@@ -122,7 +122,7 @@ kotlinc -Xplugin=noalloc-plugin-0.0.7.jar \
 konanc -p library -o noalloc-api noalloc-api/src/main/kotlin/noalloc/NoAlloc.kt
 
 # прогон
-konanc -Xplugin=noalloc-plugin-0.0.7.jar \
+konanc -Xplugin=noalloc-plugin-0.0.8.jar \
        -l noalloc-api.klib \
        -opt -o app App.kt
 ```
@@ -130,7 +130,7 @@ konanc -Xplugin=noalloc-plugin-0.0.7.jar \
 Или режим «без зависимостей вообще» — просто суффикс `NoAlloc` в имени, без `-l`:
 
 ```bash
-konanc -Xplugin=noalloc-plugin-0.0.7.jar -opt -o app App.kt
+konanc -Xplugin=noalloc-plugin-0.0.8.jar -opt -o app App.kt
 ```
 
 Актуальная версия в реестре:
@@ -420,7 +420,7 @@ export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
 
 ## Статус
 
-`0.0.7` — alpha. Собран под **Kotlin 2.4.21**. API аннотации стабильно, набор проверок будет
+`0.0.8` — alpha. Собран под **Kotlin 2.4.21**. API аннотации стабильно, набор проверок будет
 расширяться по мере разметки stdlib.
 
 ## Лицензия

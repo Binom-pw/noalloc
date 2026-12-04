@@ -177,6 +177,15 @@ internal class AllocAnalysis(private val session: FirSession) {
             // Побитовое дополнение и унарные операции над примитивами: без inv()
             // не пишется ни одна чек-сумма и ни один кодек (CRC, Adler, base64).
             "kotlin.Int.inv", "kotlin.Long.inv", "kotlin.Int.unaryPlus", "kotlin.Long.unaryPlus",
+            // Копирование внутри массива: интринсик -> System.arraycopy на JVM, memcpy на
+            // native, .copyWithin/цикл на JS. Аллокации нет ни на одной платформе, но без
+            // записи в whitelist плагин отвергает ЛЮБУЮ буферизацию (а это весь streaming).
+            "kotlin.collections.copyInto", "kotlin.ByteArray.copyInto", "kotlin.IntArray.copyInto",
+            "kotlin.LongArray.copyInto", "kotlin.ShortArray.copyInto", "kotlin.FloatArray.copyInto",
+            "kotlin.DoubleArray.copyInto", "kotlin.CharArray.copyInto",
+            "kotlin.ByteArray.fill", "kotlin.IntArray.fill", "kotlin.LongArray.fill",
+            "kotlin.ShortArray.fill", "kotlin.CharArray.fill", "kotlin.FloatArray.fill",
+            "kotlin.DoubleArray.fill", "kotlin.BooleanArray.fill",
             "kotlin.Int.toUByte", "kotlin.Int.toUShort", "kotlin.Byte.toUByte", "kotlin.Short.toUShort",
             "kotlin.Boolean.and", "kotlin.Boolean.or", "kotlin.Boolean.not",
             "kotlin.Int.toLong", "kotlin.Int.toDouble", "kotlin.Int.toFloat", "kotlin.Int.toShort",
