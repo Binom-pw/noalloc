@@ -58,6 +58,30 @@ class NoAllocPluginTest {
     }
 
     @Test
+    fun `байтовый цикл без аллокаций - компилируется`(@TempDir tmp: File) {
+        // Регресс: Byte.toInt отсутствовал в SAFE_CALLS, и на нём падал ЛЮБОЙ
+        // байтовый цикл — `data[i].toInt() and 0xFF`, то есть все кодекu,
+        // чек-суммы и компрессоры. Поймано на compression-kmp (04.12.2026).
+        val out = compile(
+            """
+            import noalloc.NoAlloc
+            @NoAlloc
+            fun checksum(data: ByteArray, len: Int): Int {
+                var s = 0
+                var i = 0
+                while (i < len) {
+                    s = (s + (data[i].toInt() and 0xFF)) * 31
+                    i++
+                }
+                return s
+            }
+            """.trimIndent(),
+            apiJar(), pluginJar(), tmp,
+        )
+        assertTrue(!out.contains("NO_ALLOC_VIOLATION"), out)
+    }
+
+    @Test
     fun `чистая функция без аллокаций - компилируется`(@TempDir tmp: File) {
         val out = compile(
             """

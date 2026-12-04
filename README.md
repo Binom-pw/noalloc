@@ -56,7 +56,7 @@ that optimization into a **contract**.
 
 ## Installation
 
-Published to the internal **Nexus** (`caffeine`), version `0.0.5`. Group — `pw.binom.noalloc`.
+Published to the internal **Nexus** (`caffeine`), version `0.0.6`. Group — `pw.binom.noalloc`.
 
 ```kotlin
 // build.gradle.kts
@@ -75,9 +75,9 @@ val noallocPlugin: Configuration by configurations.creating
 
 dependencies {
     // Annotation — compile-time only, never reaches runtime (Retention.BINARY).
-    compileOnly("pw.binom.noalloc:noalloc-api:0.0.5")
+    compileOnly("pw.binom.noalloc:noalloc-api:0.0.6")
     // The plugin itself — compiler-only too.
-    noallocPlugin("pw.binom.noalloc:noalloc-plugin:0.0.5")
+    noallocPlugin("pw.binom.noalloc:noalloc-plugin:0.0.6")
 }
 
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
@@ -114,8 +114,8 @@ If the build did not fail, the plugin is not working — versions diverged.
 ### Without Gradle — plain kotlinc
 
 ```bash
-kotlinc -Xplugin=noalloc-plugin-0.0.5.jar \
-        -classpath noalloc-api-0.0.5.jar \
+kotlinc -Xplugin=noalloc-plugin-0.0.6.jar \
+        -classpath noalloc-api-0.0.6.jar \
         src -d out
 ```
 
@@ -126,7 +126,7 @@ kotlinc -Xplugin=noalloc-plugin-0.0.5.jar \
 konanc -p library -o noalloc-api noalloc-api/src/main/kotlin/noalloc/NoAlloc.kt
 
 # run
-konanc -Xplugin=noalloc-plugin-0.0.5.jar \
+konanc -Xplugin=noalloc-plugin-0.0.6.jar \
        -l noalloc-api.klib \
        -opt -o app App.kt
 ```
@@ -134,7 +134,7 @@ konanc -Xplugin=noalloc-plugin-0.0.5.jar \
 Or the "zero dependencies" mode — just the `NoAlloc` name suffix, no `-l`:
 
 ```bash
-konanc -Xplugin=noalloc-plugin-0.0.5.jar -opt -o app App.kt
+konanc -Xplugin=noalloc-plugin-0.0.6.jar -opt -o app App.kt
 ```
 
 Latest version in the registry:
@@ -423,7 +423,7 @@ export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
 
 ## Status
 
-`0.0.5` — alpha. Built for **Kotlin 2.4.21**. The annotation API is stable; the checker set will
+`0.0.6` — alpha. Built for **Kotlin 2.4.21**. The annotation API is stable; the checker set will
 grow as stdlib gets annotated.
 
 ## License

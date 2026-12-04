@@ -179,6 +179,13 @@ internal class AllocAnalysis(private val session: FirSession) {
             "kotlin.Long.toInt", "kotlin.Long.toDouble", "kotlin.Long.toFloat",
             "kotlin.Double.toInt", "kotlin.Double.toLong", "kotlin.Float.toInt",
             "kotlin.Int.toByte", "kotlin.Char.code", "kotlin.Int.toChar",
+            // Byte/Short -> Int: без этого нельзя написать ни один байтовый цикл
+            // (`data[i].toInt() and 0xFF` — идиома всех кодеков и чек-сумм).
+            // Примитивы, боксинга нет; на JVM это i2b/i2s байткод.
+            "kotlin.Byte.toInt", "kotlin.Short.toInt", "kotlin.Byte.toLong",
+            "kotlin.Short.toLong", "kotlin.Byte.toDouble", "kotlin.Byte.toFloat",
+            "kotlin.Int.toUInt", "kotlin.Long.toULong", "kotlin.UInt.toInt",
+            "kotlin.ULong.toLong", "kotlin.UInt.toLong",
             "kotlin.Int.inc", "kotlin.Int.dec", "kotlin.Long.inc", "kotlin.Long.dec",
             "kotlin.Int.floorDiv", "kotlin.Long.floorDiv", "kotlin.Int.mod", "kotlin.Long.mod",
             "kotlin.IntArray.get", "kotlin.IntArray.set", "kotlin.LongArray.get", "kotlin.LongArray.set",
