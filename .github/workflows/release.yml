@@ -1,0 +1,154 @@
+# Публикация noalloc в Maven Central.
+#
+# Триггер — тег. Схема тегов:
+#   0.0.10                — под Kotlin из ветки, с которой снят тег (main = самая свежая)
+#   0.0.10-kotlin2.4.20   — под Kotlin 2.4.20 (ветка kotlin-2.4.20)
+#
+# Суффикс ОБЯЗАТЕЛЕН для веток сопровождения: FIR-API нестабилен, и потребитель
+# должен уметь отличить, под какой компилятор собран артефакт. Ошибка здесь
+# означает молчаливое бездействие плагина, а не падение.
+#
+# Требуемые секреты репозитория:
+#   CENTRAL_USERNAME, CENTRAL_PASSWORD  — Sonatype / Central Portal
+#   GPG_PRIVATE_KEY, GPG_PASSWORD, GPG_KEY_ID
+
+name: release
+
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Версия для публикации (например 0.0.10 или 0.0.10-kotlin2.4.20)'
+        required: true
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  LANG: C.UTF-8
+  LC_ALL: C.UTF-8
+
+jobs:
+  publish:
+    name: Publish to Maven Central
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Resolve version
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="${{ github.event.inputs.version }}"
+          if [ -z "$V" ]; then V="${{ github.ref_name }}"; fi
+          case "$V" in refs/*|main|"") echo "::error::нужен тег релиза"; exit 1;; esac
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "Версия: $V"
+
+      - name: Version guard — artifact must match the Kotlin it was built for
+        shell: bash
+        run: |
+          set -euo pipefail
+          TOML="$(grep -oE '^kotlin = "[^"]+"' gradle/libs.versions.toml | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
+          GUARD="$(grep -oE 'BUILT_FOR: String = "[^"]+"' noalloc-plugin/src/main/kotlin/noalloc/NoAllocFirRegistrar.kt | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
+          echo "Kotlin (TOML)=$TOML  BUILT_FOR=$GUARD"
+          if [ "$TOML" != "$GUARD" ]; then
+            echo "::error::Версии разошлись: TOML=$TOML, BUILT_FOR=$GUARD. Плагин будет молча не работать."
+            exit 1
+          fi
+          # Суффикс в теге обязан совпадать с версией Kotlin, иначе потребитель
+          # не сможет выбрать правильный артефакт.
+          TAG="${{ steps.ver.outputs.version }}"
+          case "$TAG" in
+            *-kotlin*)
+              SUFFIX="${TAG##*-kotlin}"
+              if [ "$SUFFIX" != "$TOML" ]; then
+                echo "::error::Суффикс тега ($SUFFIX) не совпадает с версией Kotlin ($TOML)."
+                exit 1
+              fi
+              echo "Суффикс тега совпадает с Kotlin: $SUFFIX"
+              ;;
+            *)
+              echo "Тег без суффикса — артефакт для Kotlin $TOML"
+              ;;
+          esac
+
+      - name: Test
+        run: ./gradlew :noalloc-plugin:test --no-daemon --stacktrace
+
+      - name: Verify test count from XML
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob, sys, xml.etree.ElementTree as ET
+          files = glob.glob('noalloc-plugin/build/test-results/test/*.xml')
+          t = f = e = s = 0
+          for p in files:
+              r = ET.parse(p).getroot()
+              t += int(r.get('tests') or 0); f += int(r.get('failures') or 0)
+              e += int(r.get('errors') or 0); s += int(r.get('skipped') or 0)
+          print(f'files={len(files)} tests={t} failures={f} errors={e} skipped={s}')
+          if t == 0:
+              print('::error::тестов не найдено'); sys.exit(1)
+          if f or e:
+              print('::error::тесты упали'); sys.exit(1)
+          if s:
+              print('::error::часть тестов пропущена'); sys.exit(1)
+          PY
+
+      - name: Import GPG key
+        env:
+          GPG_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.gnupg
+          chmod 700 ~/.gnupg
+          echo "allow-loopback-pinentry" >> ~/.gnupg/gpg-agent.conf
+          echo "pinentry-mode loopback" >> ~/.gnupg/gpg.conf
+          gpgconf --reload gpg-agent
+          if [ -n "$GPG_PASSPHRASE" ]; then
+            printf '%b' "$GPG_KEY" | gpg --batch --yes --pinentry-mode loopback \
+              --passphrase "$GPG_PASSPHRASE" --import
+          else
+            printf '%b' "$GPG_KEY" | gpg --batch --yes --pinentry-mode loopback --import
+          fi
+          gpg --list-secret-keys --with-colons | grep -q '^sec' && echo "GPG key imported"
+
+      - name: Publish to Maven Central
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+          GPG_KEY_ID: ${{ secrets.GPG_KEY_ID }}
+          GPG_PASSWORD: ${{ secrets.GPG_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ./gradlew publish --no-daemon --stacktrace \
+            -Pversion=${{ steps.ver.outputs.version }} \
+            -Ppub.repo=central \
+            -Psigning.keyId="${GPG_KEY_ID}" \
+            -Psigning.password="${GPG_PASSWORD}" \
+            -Psigning.secretKeyRingFile="$HOME/.gnupg/secring.gpg"
+
+      - name: Upload distribution zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: noalloc-dist-${{ steps.ver.outputs.version }}
+          path: noalloc-plugin/build/dist/*.zip
+          retention-days: 30

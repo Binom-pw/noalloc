@@ -1,0 +1,98 @@
+# Сборка и тесты на каждый push. Отдельно от релиза: релиз публикует,
+# эта джоба только доказывает, что плагин живой и чекер ловит нарушения.
+#
+# Почему тесты здесь критичны: плагин компилятора, привязанный к версии Kotlin.
+# При расхождении он МОЛЧА не работает — сборка зелёная, гарантии нет. Тесты
+# гоняют настоящий K2JVMCompiler на фикстурах, поэтому ловят именно это.
+
+name: build
+
+on:
+  push:
+    branches: [main, 'kotlin-*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LANG: C.UTF-8
+  LC_ALL: C.UTF-8
+
+jobs:
+  test:
+    name: Test (Kotlin ${{ matrix.kotlin }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Ветка main всегда тестируется на своей версии из libs.versions.toml.
+          - kotlin: default
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Kotlin version under test
+        run: |
+          grep -E '^kotlin' gradle/libs.versions.toml
+          grep -n 'BUILT_FOR' noalloc-plugin/src/main/kotlin/noalloc/NoAllocFirRegistrar.kt
+
+      - name: Version guard — BUILT_FOR must equal the TOML version
+        shell: bash
+        run: |
+          set -euo pipefail
+          TOML="$(grep -oE '^kotlin = "[^"]+"' gradle/libs.versions.toml | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
+          GUARD="$(grep -oE 'BUILT_FOR: String = "[^"]+"' noalloc-plugin/src/main/kotlin/noalloc/NoAllocFirRegistrar.kt | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
+          echo "TOML=$TOML GUARD=$GUARD"
+          if [ "$TOML" != "$GUARD" ]; then
+            echo "::error::Версии разошлись: TOML=$TOML, NoAllocBuildInfo.BUILT_FOR=$GUARD. Плагин будет молча не работать."
+            exit 1
+          fi
+
+      - name: Test
+        run: ./gradlew :noalloc-plugin:test --no-daemon --stacktrace
+
+      - name: Verify test count from XML
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob, sys, xml.etree.ElementTree as ET
+          files = glob.glob('noalloc-plugin/build/test-results/test/*.xml')
+          t = f = e = s = 0
+          for p in files:
+              r = ET.parse(p).getroot()
+              t += int(r.get('tests') or 0); f += int(r.get('failures') or 0)
+              e += int(r.get('errors') or 0); s += int(r.get('skipped') or 0)
+          print(f'files={len(files)} tests={t} failures={f} errors={e} skipped={s}')
+          if t == 0:
+              print('::error::тестов не найдено'); sys.exit(1)
+          if f or e:
+              print('::error::тесты упали'); sys.exit(1)
+          if s:
+              print('::error::часть тестов пропущена'); sys.exit(1)
+          PY
+
+      - name: Build distribution zip
+        run: ./gradlew :noalloc-plugin:assemble --no-daemon --stacktrace
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: noalloc-plugin/build/reports/tests/test/
+          retention-days: 7
