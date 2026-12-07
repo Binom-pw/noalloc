@@ -133,13 +133,19 @@ jobs:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
         run: |
           set -euo pipefail
+          # Gradle принимает keyId только в коротком виде: 8 hex-символов
+          # (последние 8 отпечатка). Полный 16-символьный ID отвергается с
+          # "The key ID must be in a valid form" — проверено локально, иначе
+          # релиз падал бы уже после тестов.
+          SHORT_KEY_ID="${GPG_KEY_ID: -8}"
+          echo "GPG key: $GPG_KEY_ID -> $SHORT_KEY_ID"
           ./gradlew publishToMavenCentral --no-daemon --stacktrace \
             -Pversion=${{ steps.ver.outputs.version }} \
             -PkotlinVersion=${{ matrix.kotlin }} \
             -PmavenCentralUsername="$CENTRAL_USERNAME" \
             -PmavenCentralPassword="$CENTRAL_PASSWORD" \
             -PsigningInMemoryKey="$GPG_PRIVATE_KEY" \
-            -PsigningInMemoryKeyId="$GPG_KEY_ID" \
+            -PsigningInMemoryKeyId="$SHORT_KEY_ID" \
             -PsigningInMemoryKeyPassword="$GPG_PASSWORD"
 
       - name: Upload distribution zip
