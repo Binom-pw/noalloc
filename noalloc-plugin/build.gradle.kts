@@ -18,6 +18,49 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 
+/*
+ * Версия Kotlin зашивается в исходник при сборке, а не хранится константой.
+ *
+ * Зачем: страж сравнивает версию компилятора с NoAllocBuildInfo.BUILT_FOR. Если
+ * константу править руками, рано или поздно её забудут — и плагин начнёт
+ * рапортовать несовпадение там, где его нет, или (хуже) молчать там, где оно
+ * есть. Генерация из того же значения, что задаёт версию компилятора, убирает
+ * саму возможность расхождения.
+ *
+ * Плейсхолдер __NOALLOC_KOTLIN_VERSION__ в исходнике намеренно не является
+ * валидной версией: если генерация не отработала, это видно сразу — страж
+ * напишет «плагин собран под __NOALLOC_KOTLIN_VERSION__», а не соврёт числом.
+ */
+val noallocKotlinVersion: String = libs.versions.kotlin.get()
+val generatedDir = layout.buildDirectory.dir("generated/noalloc")
+// Шаблон лежит ВНЕ src/main: если оставить его рядом с остальным кодом, придётся
+// исключать его из компиляции по имени — а exclude по относительному пути заденет
+// и сгенерированную копию. Разные корни этой ловушки не дают.
+val sourceTemplate = layout.projectDirectory.file("src/template/kotlin/noalloc/NoAllocFirRegistrar.kt")
+
+val generateBuildInfo by tasks.registering {
+    val out = generatedDir
+    val template = sourceTemplate
+    val version = noallocKotlinVersion
+    inputs.file(template)
+    inputs.property("kotlinVersion", version)
+    outputs.dir(out)
+    doLast {
+        val dir = out.get().asFile
+        val target = dir.resolve("noalloc/NoAllocFirRegistrar.kt")
+        target.parentFile.mkdirs()
+        target.writeText(
+            template.asFile.readText().replace("__NOALLOC_KOTLIN_VERSION__", version),
+        )
+    }
+}
+
+kotlin.sourceSets.getByName("main").kotlin.srcDir(generatedDir)
+
+tasks.named("compileKotlin") {
+    dependsOn(generateBuildInfo)
+}
+
 tasks.test {
     useJUnitPlatform()
     // Тесты гоняют настоящий K2JVMCompiler с плагином, поэтому нужны СОБРАННЫЕ jar'ы.

@@ -19,11 +19,22 @@ import org.jetbrains.kotlin.fir.extensions.FirExtensionRegistrarAdapter
  * Поэтому плагин сам проверяет версию компилятора и предупреждает; см. [NoAllocVersionGuard].
  */
 internal object NoAllocBuildInfo {
-    /** Версия Kotlin, против которой собран и протестирован плагин. */
-    const val BUILT_FOR: String = "2.5.0"
+    /**
+     * Версия Kotlin, против которой собран и протестирован плагин.
+     *
+     * Значение НЕ пишется здесь руками: оно подставляется при сборке из
+     * свойства `-PkotlinVersion=X.Y.Z` (см. `noalloc-plugin/build.gradle.kts`,
+     * задача `generateBuildInfo`). Так «под что собран» и «что заявил»
+     * физически не могут разойтись — их задаёт одно и то же значение.
+     */
+    const val BUILT_FOR: String = "__NOALLOC_KOTLIN_VERSION__"
 
-    /** Минимальная версия, на которой FIR-API совместим с плагином. */
-    const val MIN_SUPPORTED: String = "2.5.0"
+    /**
+     * Минимальная версия компилятора, на которой FIR-API совместим с плагином.
+     * Заполняется тем же значением, что и [BUILT_FOR]: плагин проверяется только
+     * на той версии, под которую собран.
+     */
+    const val MIN_SUPPORTED: String = "__NOALLOC_KOTLIN_VERSION__"
 }
 
 @OptIn(ExperimentalCompilerApi::class)

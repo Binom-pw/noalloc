@@ -1,12 +1,16 @@
-# Публикация noalloc в Maven Central.
+# Публикация noalloc в Maven Central — сразу под все поддерживаемые версии Kotlin.
 #
-# Триггер — тег. Схема тегов:
-#   0.0.10                — под Kotlin из ветки, с которой снят тег (main = самая свежая)
-#   0.0.10-kotlin2.4.20   — под Kotlin 2.4.20 (ветка kotlin-2.4.20)
+# Триггер — тег. Один прогон собирает и публикует N артефактов, по одному на
+# версию компилятора, без веток и без ручных правок:
 #
-# Суффикс ОБЯЗАТЕЛЕН для веток сопровождения: FIR-API нестабилен, и потребитель
-# должен уметь отличить, под какой компилятор собран артефакт. Ошибка здесь
-# означает молчаливое бездействие плагина, а не падение.
+#   0.0.10 + матрица [2.4.20, 2.4.21, 2.5.0]  ->
+#     0.0.10-kotlin2.4.20
+#     0.0.10-kotlin2.4.21
+#     0.0.10                                   (для самой свежей — без суффикса)
+#
+# Почему суффикс обязателен: FIR-API нестабилен, потребитель должен отличить,
+# под какой компилятор собран артефакт. Ошибка здесь означает молчаливое
+# бездействие плагина, а не падение.
 #
 # Требуемые секреты репозитория:
 #   CENTRAL_USERNAME, CENTRAL_PASSWORD  — Sonatype / Central Portal
@@ -21,7 +25,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Версия для публикации (например 0.0.10 или 0.0.10-kotlin2.4.20)'
+        description: 'Базовая версия (например 0.0.10); суффиксы добавит матрица'
         required: true
 
 concurrency:
@@ -34,9 +38,16 @@ env:
 
 jobs:
   publish:
-    name: Publish to Maven Central
+    name: Publish (Kotlin ${{ matrix.kotlin }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        kotlin:
+          - 2.4.20
+          - 2.4.21
+          - 2.5.0
     steps:
       - uses: actions/checkout@v4
 
@@ -54,42 +65,36 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          V="${{ github.event.inputs.version }}"
-          if [ -z "$V" ]; then V="${{ github.ref_name }}"; fi
-          case "$V" in refs/*|main|"") echo "::error::нужен тег релиза"; exit 1;; esac
+          RAW="${{ github.event.inputs.version }}"
+          if [ -z "$RAW" ]; then RAW="${{ github.ref_name }}"; fi
+          case "$RAW" in refs/*|main|"") echo "::error::нужен тег релиза"; exit 1;; esac
+          # Базовая версия — до суффикса: 0.0.10-kotlin2.4.20 -> 0.0.10
+          BASE="${RAW%%-kotlin*}"
+          K="${{ matrix.kotlin }}"
+          LATEST="2.5.0"
+          if [ "$K" = "$LATEST" ]; then
+            V="$BASE"
+          else
+            V="$BASE-kotlin$K"
+          fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
-          echo "Версия: $V"
+          echo "Базовая: $BASE | Kotlin: $K | Публикуемая версия: $V"
 
-      - name: Version guard — artifact must match the Kotlin it was built for
+      - name: Test
+        run: ./gradlew :noalloc-plugin:test --no-daemon --stacktrace -PkotlinVersion=${{ matrix.kotlin }}
+
+      - name: Verify generated version matches
         shell: bash
         run: |
           set -euo pipefail
-          TOML="$(grep -oE '^kotlin = "[^"]+"' gradle/libs.versions.toml | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
-          GUARD="$(grep -oE 'BUILT_FOR: String = "[^"]+"' noalloc-plugin/src/main/kotlin/noalloc/NoAllocFirRegistrar.kt | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
-          echo "Kotlin (TOML)=$TOML  BUILT_FOR=$GUARD"
-          if [ "$TOML" != "$GUARD" ]; then
-            echo "::error::Версии разошлись: TOML=$TOML, BUILT_FOR=$GUARD. Плагин будет молча не работать."
+          F="noalloc-plugin/build/generated/noalloc/noalloc/NoAllocFirRegistrar.kt"
+          test -f "$F" || { echo "::error::файл версии не сгенерирован"; exit 1; }
+          GOT="$(grep -oE 'BUILT_FOR: String = "[^"]+"' "$F" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
+          if [ "$GOT" != "${{ matrix.kotlin }}" ]; then
+            echo "::error::BUILT_FOR=$GOT, а собираем под ${{ matrix.kotlin }}"
             exit 1
           fi
-          # Суффикс в теге обязан совпадать с версией Kotlin, иначе потребитель
-          # не сможет выбрать правильный артефакт.
-          TAG="${{ steps.ver.outputs.version }}"
-          case "$TAG" in
-            *-kotlin*)
-              SUFFIX="${TAG##*-kotlin}"
-              if [ "$SUFFIX" != "$TOML" ]; then
-                echo "::error::Суффикс тега ($SUFFIX) не совпадает с версией Kotlin ($TOML)."
-                exit 1
-              fi
-              echo "Суффикс тега совпадает с Kotlin: $SUFFIX"
-              ;;
-            *)
-              echo "Тег без суффикса — артефакт для Kotlin $TOML"
-              ;;
-          esac
-
-      - name: Test
-        run: ./gradlew :noalloc-plugin:test --no-daemon --stacktrace
+          echo "OK: плагин собран под Kotlin $GOT"
 
       - name: Verify test count from XML
         shell: bash
@@ -139,12 +144,13 @@ jobs:
           GPG_PASSWORD: ${{ secrets.GPG_PASSWORD }}
         run: |
           set -euo pipefail
+          KEY_B64="$(gpg --export-secret-keys --armor "$GPG_KEY_ID" | base64 -w0)"
           ./gradlew publish --no-daemon --stacktrace \
             -Pversion=${{ steps.ver.outputs.version }} \
+            -PkotlinVersion=${{ matrix.kotlin }} \
             -Ppub.repo=central \
-            -Psigning.keyId="${GPG_KEY_ID}" \
-            -Psigning.password="${GPG_PASSWORD}" \
-            -Psigning.secretKeyRingFile="$HOME/.gnupg/secring.gpg"
+            -Psigning.inMemoryKey="$KEY_B64" \
+            -Psigning.password="${GPG_PASSWORD}"
 
       - name: Upload distribution zip
         uses: actions/upload-artifact@v4

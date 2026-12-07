@@ -1,15 +1,16 @@
-# Сборка и тесты на каждый push. Отдельно от релиза: релиз публикует,
-# эта джоба только доказывает, что плагин живой и чекер ловит нарушения.
+# Сборка и тесты на каждый push.
 #
-# Почему тесты здесь критичны: плагин компилятора, привязанный к версии Kotlin.
-# При расхождении он МОЛЧА не работает — сборка зелёная, гарантии нет. Тесты
-# гоняют настоящий K2JVMCompiler на фикстурах, поэтому ловят именно это.
+# Матрица по всем поддерживаемым версиям Kotlin: один и тот же код обязан
+# проходить тесты под каждой. Плагин привязан к версии компилятора через FIR-API,
+# и при расхождении он МОЛЧА не работает — сборка зелёная, гарантии нет.
+# Поэтому версия не просто подставляется, а прогоняется через настоящий
+# K2JVMCompiler в тестах.
 
 name: build
 
 on:
   push:
-    branches: [main, 'kotlin-*']
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -26,13 +27,16 @@ jobs:
   test:
     name: Test (Kotlin ${{ matrix.kotlin }})
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # Ветка main всегда тестируется на своей версии из libs.versions.toml.
-          - kotlin: default
+        # Все версии, под которые выпускаются артефакты. Список — единственное
+        # место, где добавляется новая версия: ни ветки, ни правки кода не нужны.
+        kotlin:
+          - 2.4.20
+          - 2.4.21
+          - 2.5.0
     steps:
       - uses: actions/checkout@v4
 
@@ -45,25 +49,22 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Kotlin version under test
-        run: |
-          grep -E '^kotlin' gradle/libs.versions.toml
-          grep -n 'BUILT_FOR' noalloc-plugin/src/main/kotlin/noalloc/NoAllocFirRegistrar.kt
+      - name: Test
+        run: ./gradlew :noalloc-plugin:test --no-daemon --stacktrace -PkotlinVersion=${{ matrix.kotlin }}
 
-      - name: Version guard — BUILT_FOR must equal the TOML version
+      - name: Verify generated version matches the requested one
         shell: bash
         run: |
           set -euo pipefail
-          TOML="$(grep -oE '^kotlin = "[^"]+"' gradle/libs.versions.toml | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
-          GUARD="$(grep -oE 'BUILT_FOR: String = "[^"]+"' noalloc-plugin/src/main/kotlin/noalloc/NoAllocFirRegistrar.kt | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
-          echo "TOML=$TOML GUARD=$GUARD"
-          if [ "$TOML" != "$GUARD" ]; then
-            echo "::error::Версии разошлись: TOML=$TOML, NoAllocBuildInfo.BUILT_FOR=$GUARD. Плагин будет молча не работать."
+          F="noalloc-plugin/build/generated/noalloc/noalloc/NoAllocFirRegistrar.kt"
+          test -f "$F" || { echo "::error::файл версии не сгенерирован: $F"; exit 1; }
+          GOT="$(grep -oE 'BUILT_FOR: String = "[^"]+"' "$F" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
+          WANT="${{ matrix.kotlin }}"
+          echo "BUILT_FOR=$GOT, запрошено=$WANT"
+          if [ "$GOT" != "$WANT" ]; then
+            echo "::error::Версия в исходнике ($GOT) не совпадает с запрошенной ($WANT)."
             exit 1
           fi
-
-      - name: Test
-        run: ./gradlew :noalloc-plugin:test --no-daemon --stacktrace
 
       - name: Verify test count from XML
         shell: bash
@@ -87,12 +88,12 @@ jobs:
           PY
 
       - name: Build distribution zip
-        run: ./gradlew :noalloc-plugin:assemble --no-daemon --stacktrace
+        run: ./gradlew :noalloc-plugin:assemble --no-daemon --stacktrace -PkotlinVersion=${{ matrix.kotlin }}
 
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-reports
+          name: test-reports-kotlin${{ matrix.kotlin }}
           path: noalloc-plugin/build/reports/tests/test/
           retention-days: 7

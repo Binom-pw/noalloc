@@ -461,50 +461,94 @@ Required repository secrets:
 
 ## Multi-version support
 
-**The plugin must exist for every Kotlin version you use.** FIR API is unstable, so a
-single artifact cannot serve several compiler versions.
+**The plugin must exist for every Kotlin version you use.** The FIR API is unstable,
+so one artifact cannot serve several compiler versions.
 
-### Branch scheme
+Supported versions are set by the CI matrix: **2.4.20, 2.4.21, 2.5.0**.
 
-| Branch | What it is |
-|---|---|
-| `main` | the **newest** supported Kotlin. Development happens here. |
-| `kotlin-<X.Y.Z>` | a maintenance branch, pinned to one Kotlin version |
+### One codebase, many builds — no branches
 
-The Kotlin version lives in `gradle/libs.versions.toml`:
+The plugin code does **not** depend on the Kotlin version: the same source passes all
+tests under all three versions (verified). Only the compiler version the plugin is built
+against matters.
 
-```toml
-[versions]
-kotlin = "2.5.0"
-```
-
-`NoAllocBuildInfo.BUILT_FOR` must equal it — the version guard compares against this
-constant. When bumping Kotlin, change **both**: the TOML and the constant, otherwise the
-plugin will report a mismatch and its checks may silently not run.
-
-### Releasing a maintenance branch
+So branches are unnecessary. The version comes as a build parameter:
 
 ```bash
-git checkout kotlin-2.4.20
-# change kotlin = "2.4.20" in gradle/libs.versions.toml AND NoAllocBuildInfo.BUILT_FOR
-./gradlew :noalloc-plugin:test          # must be green, otherwise the branch is dead
-git tag 0.0.10-kotlin2.4.20
-git push origin 0.0.10-kotlin2.4.20
+./gradlew :noalloc-plugin:test -PkotlinVersion=2.4.20
+./gradlew publish -PkotlinVersion=2.4.20 -Pversion=0.0.10-kotlin2.4.20
 ```
 
-The suffix in the tag is **mandatory**: without it a consumer cannot tell which compiler
-the artifact is for, and getting it wrong means silent no-op.
+`-PkotlinVersion` does two things at once:
+
+1. substitutes the compiler version into `libs.versions.toml`;
+2. generates `NoAllocBuildInfo.BUILT_FOR` from the same value.
+
+**A mismatch between "built for" and "declared" is physically impossible** — one number
+sets both. Previously this was a constant in the source, and it could be forgotten;
+now it is not there.
+
+### Hotfix — one commit
+
+```bash
+# fix in main
+git commit -am "fix: ..."
+git push
+
+# CI runs the matrix and publishes every artifact
+git tag 0.0.11 && git push origin 0.0.11
+```
+
+A single release run publishes all of them:
+
+```
+0.0.11-kotlin2.4.20
+0.0.11-kotlin2.4.21
+0.0.11               <- for the newest (2.5.0), no suffix
+```
+
+No cherry-picks, no "don't forget the second branch".
+
+### Adding a new Kotlin version
+
+One line in the matrix of `.github/workflows/build.yml` and `release.yml`:
+
+```yaml
+matrix:
+  kotlin:
+    - 2.4.20
+    - 2.4.21
+    - 2.5.0
+    - 2.6.0     # <- added
+```
+
+Plus `LATEST` in release.yml if the new version should publish without a suffix.
+No code changes.
+
+### If the FIR API does break
+
+The matrix assumes the code compiles under every version. If some version renames an API
+and the code stops building, CI shows it immediately on the matrix job. Then there are two
+options:
+
+1. **Version-dependent code generation**: the source is generated with substitution, as
+   it is now, but with different fragments. More complex, still no branches.
+2. **A `kotlin-<X.Y.Z>` branch** — the last resort, when the divergence is too large.
+
+A branch appears **after an actual break**, not in advance "just in case". Keeping a
+branch that differs by two lines is paying attention for nothing.
 
 ### Which version works with which Kotlin
 
-Filled in on every release. The authoritative source is `pom.xml` of the published
-artifact — the `kotlin.version` property names the exact compiler the plugin was built for.
+The authoritative source is the `pom.xml` of the published artifact: the `kotlin.version`
+property names the exact compiler the plugin was built for.
 
-| Plugin version | Kotlin | Status |
-|---|---|---|
-| `0.0.9` | 2.5.0 | released |
-| `0.0.10` | 2.5.0 | current |
-| `0.0.10-kotlin2.4.20` | 2.4.20 | for `ksqlite` |
+| Plugin version | Kotlin |
+|---|---|
+| `0.0.9` | 2.5.0 |
+| `0.0.10-kotlin2.4.20` | 2.4.20 |
+| `0.0.10-kotlin2.4.21` | 2.4.21 |
+| `0.0.10` | 2.5.0 |
 
 ### Checking which versions are in Central
 
