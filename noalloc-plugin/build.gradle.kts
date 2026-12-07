@@ -1,5 +1,10 @@
+import com.vanniktech.maven.publish.JavaLibrary
+import com.vanniktech.maven.publish.JavadocJar
+import com.vanniktech.maven.publish.SourcesJar
+
 plugins {
     alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.vanniktech.maven.publish)
 }
 
 kotlin {
@@ -61,6 +66,12 @@ tasks.named("compileKotlin") {
     dependsOn(generateBuildInfo)
 }
 
+// sourcesJar тоже читает srcDir с сгенерированным исходником: без явной
+// зависимости Gradle падает на implicit dependency и релиз не доходит до публикации.
+tasks.matching { it.name == "sourcesJar" }.configureEach {
+    dependsOn(generateBuildInfo)
+}
+
 tasks.test {
     useJUnitPlatform()
     // Тесты гоняют настоящий K2JVMCompiler с плагином, поэтому нужны СОБРАННЫЕ jar'ы.
@@ -76,44 +87,44 @@ tasks.test {
     )
 }
 
-publishing {
-    publications {
-        create<MavenPublication>("maven") {
-            from(components["java"])
-            pom {
-                name.set("noalloc-plugin")
-                description.set(
-                    "K2 compiler plugin: compile-time no-allocation checks. " +
-                        "Use as -Xplugin=<jar>. Bound to one exact Kotlin version — see README.",
-                )
-                url.set("https://github.com/Binom-pw/noalloc")
-                licenses {
-                    license {
-                        name.set("MIT License")
-                        url.set("https://opensource.org/licenses/MIT")
-                    }
-                }
-                developers {
-                    developer {
-                        id.set("subochev")
-                        name.set("Anton Subochev")
-                        email.set("caffeine.mgn@gmail.com")
-                    }
-                }
-                scm {
-                    connection.set("scm:git:git://github.com/Binom-pw/noalloc.git")
-                    developerConnection.set("scm:git:ssh://git@github.com/Binom-pw/noalloc.git")
-                    url.set("https://github.com/Binom-pw/noalloc")
-                }
-                // Точный компилятор, под который собран плагин. Потребитель
-                // обязан сверить это со своей версией Kotlin.
-                properties.set(
-                    mapOf(
-                        "kotlin.version" to libs.versions.kotlin.get(),
-                    ),
-                )
+mavenPublishing {
+    publishToMavenCentral(automaticRelease = true)
+    if (project.findProperty("signingInMemoryKey") != null) signAllPublications()
+
+    coordinates("pw.binom.noalloc", "noalloc-plugin", version.toString())
+
+    pom {
+        name.set("noalloc-plugin")
+        description.set(
+            "K2 compiler plugin: compile-time no-allocation checks. " +
+                "Use as -Xplugin=<jar>. Bound to one exact Kotlin version — see README.",
+        )
+        url.set("https://github.com/Binom-pw/noalloc")
+        licenses {
+            license {
+                name.set("MIT License")
+                url.set("https://opensource.org/licenses/MIT")
             }
         }
+        developers {
+            developer {
+                id.set("subochev")
+                name.set("Anton Subochev")
+                email.set("caffeine.mgn@gmail.com")
+            }
+        }
+        scm {
+            connection.set("scm:git:git://github.com/Binom-pw/noalloc.git")
+            developerConnection.set("scm:git:ssh://git@github.com/Binom-pw/noalloc.git")
+            url.set("https://github.com/Binom-pw/noalloc")
+        }
+        // Точный компилятор, под который собран плагин. Потребитель обязан
+        // сверить это со своей версией Kotlin.
+        properties.set(
+            mapOf(
+                "kotlin.version" to libs.versions.kotlin.get(),
+            ),
+        )
     }
 }
 

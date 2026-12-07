@@ -38,3 +38,11 @@ rootProject.name = "noalloc"
 
 include(":noalloc-api")
 include(":noalloc-plugin")
+
+// Свойства подписи из окружения: CI кладёт их в env, локальная сборка может
+// передать -P. Vanniktech читает signingInMemoryKey/signingInMemoryKeyPassword.
+if (System.getenv("SIGNING_IN_MEMORY_KEY") != null) {
+    gradle.beforeProject {
+        extensions.extraProperties.set("signingInMemoryKey", System.getenv("SIGNING_IN_MEMORY_KEY"))
+    }
+}

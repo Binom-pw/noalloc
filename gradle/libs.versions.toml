@@ -8,6 +8,7 @@
 # означало бы править срочный фикс в каждой ветке и надеяться, что они не разъедутся.
 kotlin = "2.5.0"
 junit = "5.11.4"
+vanniktech-maven-publish = "0.37.0"
 
 [libraries]
 kotlin-compiler-embeddable = { module = "org.jetbrains.kotlin:kotlin-compiler-embeddable", version.ref = "kotlin" }
@@ -16,3 +17,4 @@ junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+vanniktech-maven-publish = { id = "com.vanniktech.maven.publish", version.ref = "vanniktech-maven-publish" }

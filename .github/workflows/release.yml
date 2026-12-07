@@ -117,40 +117,30 @@ jobs:
               print('::error::часть тестов пропущена'); sys.exit(1)
           PY
 
-      - name: Import GPG key
-        env:
-          GPG_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
-          GPG_PASSPHRASE: ${{ secrets.GPG_PASSWORD }}
-        run: |
-          set -euo pipefail
-          mkdir -p ~/.gnupg
-          chmod 700 ~/.gnupg
-          echo "allow-loopback-pinentry" >> ~/.gnupg/gpg-agent.conf
-          echo "pinentry-mode loopback" >> ~/.gnupg/gpg.conf
-          gpgconf --reload gpg-agent
-          if [ -n "$GPG_PASSPHRASE" ]; then
-            printf '%b' "$GPG_KEY" | gpg --batch --yes --pinentry-mode loopback \
-              --passphrase "$GPG_PASSPHRASE" --import
-          else
-            printf '%b' "$GPG_KEY" | gpg --batch --yes --pinentry-mode loopback --import
-          fi
-          gpg --list-secret-keys --with-colons | grep -q '^sec' && echo "GPG key imported"
-
+      # Vanniktech берёт подпись из свойств, поэтому ключ передаётся
+      # in-memory: файл в ~/.gnupg пришлось бы создавать и чистить, а секрет
+      # доступен только этому шагу.
+      #
+      # ⚠️ Legacy OSSRH (oss.sonatype.org/service/local) отдаёт 402 Payment
+      # Required — путь закрыт. Vanniktech с publishToMavenCentral идёт в
+      # Central Portal, который работает.
       - name: Publish to Maven Central
         env:
           CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
           CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
           GPG_KEY_ID: ${{ secrets.GPG_KEY_ID }}
           GPG_PASSWORD: ${{ secrets.GPG_PASSWORD }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          KEY_B64="$(gpg --export-secret-keys --armor "$GPG_KEY_ID" | base64 -w0)"
-          ./gradlew publish --no-daemon --stacktrace \
+          ./gradlew publishToMavenCentral --no-daemon --stacktrace \
             -Pversion=${{ steps.ver.outputs.version }} \
             -PkotlinVersion=${{ matrix.kotlin }} \
-            -Ppub.repo=central \
-            -Psigning.inMemoryKey="$KEY_B64" \
-            -Psigning.password="${GPG_PASSWORD}"
+            -PmavenCentralUsername="$CENTRAL_USERNAME" \
+            -PmavenCentralPassword="$CENTRAL_PASSWORD" \
+            -PsigningInMemoryKey="$GPG_PRIVATE_KEY" \
+            -PsigningInMemoryKeyId="$GPG_KEY_ID" \
+            -PsigningInMemoryKeyPassword="$GPG_PASSWORD"
 
       - name: Upload distribution zip
         uses: actions/upload-artifact@v4
