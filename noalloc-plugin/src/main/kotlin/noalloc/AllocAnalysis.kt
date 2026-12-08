@@ -329,6 +329,60 @@ internal class AllocAnalysis(private val session: FirSession) {
             "kotlin.UByte.toByte", "kotlin.UByte.toShort", "kotlin.UByte.toInt", "kotlin.UByte.toLong",
             "kotlin.Int.toUByte", "kotlin.Int.toUShort", "kotlin.Int.toUInt",
             "kotlin.Long.toULong", "kotlin.Long.toUInt",
+
+            // --- Верхнеуровневые конверсии (`Int.toUInt()`, `Long.toULong()`, ...) ---
+            //
+            // Вторая половина той же дыры: у `UInt.toULong()` FqName `kotlin.UInt.toULong`
+            // (это член value class), а у `Int.toUInt()` — `kotlin.toUInt`, потому что
+            // объявлена как top-level extension в пакете `kotlin`. Пока в whitelist были
+            // только члены, `i.toUInt()`, `x.toULong()`, `b.toUByte()` продолжали
+            // отвергаться. Поймано на `link`: после первой правки varint всё равно не
+            // размечался, осталось 19 cообщений `inline-функция kotlin.toUInt`.
+            "kotlin.toByte", "kotlin.toShort", "kotlin.toInt", "kotlin.toLong",
+            "kotlin.toUByte", "kotlin.toUShort", "kotlin.toUInt", "kotlin.toULong",
+            "kotlin.toFloat", "kotlin.toDouble", "kotlin.toChar",
+
+            // --- Примитивы Float/Double: та же арифметика, тот же байткод ---
+            "kotlin.Double.plus", "kotlin.Double.minus", "kotlin.Double.times",
+            "kotlin.Double.div", "kotlin.Double.rem", "kotlin.Double.compareTo",
+            "kotlin.Double.unaryMinus", "kotlin.Double.coerceAtLeast", "kotlin.Double.coerceAtMost",
+            "kotlin.Double.coerceIn", "kotlin.Double.isNaN", "kotlin.Double.isInfinite",
+            "kotlin.Float.plus", "kotlin.Float.minus", "kotlin.Float.times",
+            "kotlin.Float.div", "kotlin.Float.rem", "kotlin.Float.compareTo",
+            "kotlin.Float.unaryMinus", "kotlin.Float.coerceAtLeast", "kotlin.Float.coerceAtMost",
+            "kotlin.Float.coerceIn", "kotlin.Float.isNaN", "kotlin.Float.isInfinite",
+            "kotlin.Float.toDouble", "kotlin.Double.toFloat",
+            "kotlin.Float.toLong", "kotlin.Float.toInt", "kotlin.Double.toShort", "kotlin.Double.toByte",
+
+            // --- Inline-комбинаторы, у которых в теле нет ни одного `new` ---
+            //
+            // Список короткий и намеренно ручной. Правило отбора: тело (по исходникам
+            // stdlib той версии Kotlin, под которую собран плагин) после инлайна — это
+            // либо прямой вызов аргумента, либо try/finally, либо цикл по индексам.
+            // Ничего, что создаёт объект, здесь нет. Лямбда-аргумент при этом ВСЁ РАВНО
+            // проверяется: `visitAnonymousFunction` обходит тело инлайновой лямбды
+            // (`runCatching { Box() }` по-прежнему ошибка).
+            //
+            // Чего здесь СОЗНАТЕЛЬНО нет и почему:
+            //   * `forEach`/`map`/`filter`/`iterator` — у `Iterable.forEach` внутри
+            //     `iterator()`, а он для списков создаёт объект; FqName у массивной и
+            //     коллекционной версий один, различить нельзя, поэтому обе мимо;
+            //   * `copyOf`/`copyOfRange`/`plusAssign` — реально аллоцируют (новый массив,
+            //     рост буфера);
+            //   * `toString`/`buildString`/интерполяция — строят строку.
+            "kotlin.runCatching", "kotlin.takeIf", "kotlin.takeUnless", "kotlin.repeat",
+            // Члены `Result` (value class поверх Any?) — после инлайна ни одного `new`,
+            // но FqName у них `kotlin.*`: объявлены в пакете kotlin, а не в классе Result.
+            "kotlin.getOrElse", "kotlin.getOrNull", "kotlin.getOrThrow", "kotlin.getOrDefault",
+            "kotlin.isSuccess", "kotlin.isFailure", "kotlin.exceptionOrNull",
+            "kotlin.onSuccess", "kotlin.onFailure", "kotlin.fold", "kotlin.mapCatching",
+            "kotlin.use", "kotlin.let", "kotlin.run", "kotlin.apply", "kotlin.also", "kotlin.with",
+            // Операторы массивов объектов (`Array<T>.get/set`) — тоже top-level inline
+            // в пакете kotlin.collections, ни одного `new` в теле.
+            "kotlin.collections.get", "kotlin.collections.set",
+            "kotlin.collections.isEmpty", "kotlin.collections.isNotEmpty",
+            "kotlin.ranges.IntRange.contains", "kotlin.ranges.LongRange.contains",
+            "kotlin.ranges.contains", "kotlin.ranges.IntRange.isEmpty", "kotlin.ranges.IntRange.isNotEmpty",
             "kotlin.Int.floorDiv", "kotlin.Long.floorDiv", "kotlin.Int.mod", "kotlin.Long.mod",
             "kotlin.IntArray.get", "kotlin.IntArray.set", "kotlin.LongArray.get", "kotlin.LongArray.set",
             "kotlin.ByteArray.get", "kotlin.ByteArray.set", "kotlin.DoubleArray.get", "kotlin.DoubleArray.set",

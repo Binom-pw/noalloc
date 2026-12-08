@@ -552,6 +552,9 @@ property names the exact compiler the plugin was built for.
 | `0.0.11-kotlin2.4.20` | 2.4.20 |
 | `0.0.11-kotlin2.4.21` | 2.4.21 |
 | `0.0.11` | 2.5.0 |
+| `0.0.12-kotlin2.4.20` | 2.4.20 |
+| `0.0.12-kotlin2.4.21` | 2.4.21 |
+| `0.0.12` | 2.5.0 |
 
 ### Checking which versions are in Central
 
@@ -610,7 +613,7 @@ export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
 
 ## Status
 
-`0.0.11` — alpha. API of the annotation is stable, the set of checks will expand as the
+`0.0.12` — alpha. API of the annotation is stable, the set of checks will expand as the
 stdlib gets annotated.
 
 ## License
