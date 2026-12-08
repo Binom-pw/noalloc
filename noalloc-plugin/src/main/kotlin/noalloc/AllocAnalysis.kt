@@ -247,6 +247,12 @@ internal class AllocAnalysis(private val session: FirSession) {
             // Копирование внутри массива: интринсик -> System.arraycopy на JVM, memcpy на
             // native, .copyWithin/цикл на JS. Аллокации нет ни на одной платформе, но без
             // записи в whitelist плагин отвергает ЛЮБУЮ буферизацию (а это весь streaming).
+            // ВНИМАНИЕ: расширения массивов объявлены в пакете `kotlin.collections`
+            // (Arrays.kt), поэтому resolve даёт `kotlin.collections.fill`, а НЕ
+            // `kotlin.ByteArray.fill`. Записи вида `kotlin.ByteArray.fill` не совпадают
+            // никогда — они и не совпадали, а «поймать» это было некому, пока
+            // положительные тесты искали в выводе имя фабрики диагностики.
+            "kotlin.collections.fill",
             "kotlin.collections.copyInto", "kotlin.ByteArray.copyInto", "kotlin.IntArray.copyInto",
             "kotlin.LongArray.copyInto", "kotlin.ShortArray.copyInto", "kotlin.FloatArray.copyInto",
             "kotlin.DoubleArray.copyInto", "kotlin.CharArray.copyInto",
@@ -267,6 +273,62 @@ internal class AllocAnalysis(private val session: FirSession) {
             "kotlin.Int.toUInt", "kotlin.Long.toULong", "kotlin.UInt.toInt",
             "kotlin.ULong.toLong", "kotlin.UInt.toLong",
             "kotlin.Int.inc", "kotlin.Int.dec", "kotlin.Long.inc", "kotlin.Long.dec",
+            // --- Беззнаковые типы: UInt/ULong/UShort/UByte -------------------
+            //
+            // Это value class поверх примитива (`ULong` = Long с маской), объект в
+            // кучу не идёт: на JVM разворачивается в long, на native — в скаляр.
+            //
+            // Почему отдельный блок понадобился, хотя конверсии уже были выше: все
+            // операторы беззнаковых — inline-функции stdlib, а их ТЕЛА плагину
+            // недоступны (`fir.body == null`, origin = Library). `bodyIsClean` на
+            // невидимом теле честно возвращает false, и вызов объявляется аллокацией.
+            // Знаковые примитивы спасает то, что их операторы перечислены здесь же
+            // построчно, а беззнаковые — нет.
+            //
+            // Поймано на `link` (08.12.2026): весь varint (LEB128), заголовки
+            // фрагментов и номера сообщений написаны на `ULong`, и ни одна функция
+            // varint не проходила `@NoAlloc` — `x shr 7`, `x and 0x7FuL`,
+            // `rest >= 0x80uL` отвергались как аллокации. Тот же корень, что у
+            // `Byte.toInt` и `copyInto` раньше: whitelist нужен на всё, чьё тело
+            // лежит в библиотеке.
+            "kotlin.ULong.plus", "kotlin.ULong.minus", "kotlin.ULong.times",
+            "kotlin.ULong.div", "kotlin.ULong.rem", "kotlin.ULong.mod",
+            "kotlin.ULong.and", "kotlin.ULong.or", "kotlin.ULong.xor",
+            "kotlin.ULong.shl", "kotlin.ULong.shr", "kotlin.ULong.ushr",
+            "kotlin.ULong.inv", "kotlin.ULong.unaryMinus", "kotlin.ULong.inc", "kotlin.ULong.dec",
+            "kotlin.ULong.compareTo", "kotlin.ULong.coerceAtLeast", "kotlin.ULong.coerceAtMost",
+            "kotlin.ULong.coerceIn", "kotlin.ULong.floorDiv", "kotlin.ULong.mod",
+            "kotlin.UInt.plus", "kotlin.UInt.minus", "kotlin.UInt.times",
+            "kotlin.UInt.div", "kotlin.UInt.rem", "kotlin.UInt.mod",
+            "kotlin.UInt.and", "kotlin.UInt.or", "kotlin.UInt.xor",
+            "kotlin.UInt.shl", "kotlin.UInt.shr", "kotlin.UInt.ushr",
+            "kotlin.UInt.inv", "kotlin.UInt.unaryMinus", "kotlin.UInt.inc", "kotlin.UInt.dec",
+            "kotlin.UInt.compareTo", "kotlin.UInt.coerceAtLeast", "kotlin.UInt.coerceAtMost",
+            "kotlin.UInt.coerceIn", "kotlin.UInt.floorDiv", "kotlin.UInt.mod",
+            "kotlin.UShort.plus", "kotlin.UShort.minus", "kotlin.UShort.times",
+            "kotlin.UShort.div", "kotlin.UShort.rem", "kotlin.UShort.mod",
+            "kotlin.UShort.and", "kotlin.UShort.or", "kotlin.UShort.xor",
+            "kotlin.UShort.inv", "kotlin.UShort.unaryMinus", "kotlin.UShort.inc", "kotlin.UShort.dec",
+            "kotlin.UShort.compareTo",
+            "kotlin.UByte.plus", "kotlin.UByte.minus", "kotlin.UByte.times",
+            "kotlin.UByte.div", "kotlin.UByte.rem", "kotlin.UByte.mod",
+            "kotlin.UByte.and", "kotlin.UByte.or", "kotlin.UByte.xor",
+            "kotlin.UByte.inv", "kotlin.UByte.unaryMinus", "kotlin.UByte.inc", "kotlin.UByte.dec",
+            "kotlin.UByte.compareTo",
+            // Конверсии между беззнаковыми и знаковыми: тоже чистая арифметика.
+            // `toString()` здесь СОЗНАТЕЛЬНО нет — он строит строку, то есть аллоцирует.
+            "kotlin.ULong.toUInt", "kotlin.ULong.toUShort", "kotlin.ULong.toUByte",
+            "kotlin.ULong.toByte", "kotlin.ULong.toShort", "kotlin.ULong.toInt",
+            "kotlin.ULong.toFloat", "kotlin.ULong.toDouble",
+            "kotlin.UInt.toULong", "kotlin.UInt.toUShort", "kotlin.UInt.toUByte",
+            "kotlin.UInt.toByte", "kotlin.UInt.toShort", "kotlin.UInt.toLong",
+            "kotlin.UInt.toFloat", "kotlin.UInt.toDouble",
+            "kotlin.UShort.toUInt", "kotlin.UShort.toULong", "kotlin.UShort.toUByte",
+            "kotlin.UShort.toByte", "kotlin.UShort.toShort", "kotlin.UShort.toInt", "kotlin.UShort.toLong",
+            "kotlin.UByte.toUInt", "kotlin.UByte.toULong", "kotlin.UByte.toUShort",
+            "kotlin.UByte.toByte", "kotlin.UByte.toShort", "kotlin.UByte.toInt", "kotlin.UByte.toLong",
+            "kotlin.Int.toUByte", "kotlin.Int.toUShort", "kotlin.Int.toUInt",
+            "kotlin.Long.toULong", "kotlin.Long.toUInt",
             "kotlin.Int.floorDiv", "kotlin.Long.floorDiv", "kotlin.Int.mod", "kotlin.Long.mod",
             "kotlin.IntArray.get", "kotlin.IntArray.set", "kotlin.LongArray.get", "kotlin.LongArray.set",
             "kotlin.ByteArray.get", "kotlin.ByteArray.set", "kotlin.DoubleArray.get", "kotlin.DoubleArray.set",

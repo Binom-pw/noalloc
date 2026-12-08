@@ -544,6 +544,9 @@ matrix:
 | `0.0.10-kotlin2.4.20` | 2.4.20 |
 | `0.0.10-kotlin2.4.21` | 2.4.21 |
 | `0.0.10` | 2.5.0 |
+| `0.0.11-kotlin2.4.20` | 2.4.20 |
+| `0.0.11-kotlin2.4.21` | 2.4.21 |
+| `0.0.11` | 2.5.0 |
 
 ### Проверить, какие версии есть в Central
 
@@ -569,10 +572,13 @@ curl -s "https://repo1.maven.org/maven2/pw/binom/noalloc/noalloc-plugin/maven-me
 | `@NoAlloc` → `@NoAlloc` | молчим |
 | `throw` | **error** |
 | `i++`, `toLong`, `xor`, `ushr`, `Int.plus` | молчим (whitelist) |
+| `u shr 7`, `u and 0x7FuL`, `u >= 0x80uL`, `i.toULong()` (`UInt`/`ULong`/`UShort`/`UByte`) | молчим (whitelist) |
+| `dst.fill(0, len)` у массива | молчим (whitelist) |
 
 ## Границы — читать обязательно
 
-- **Whitelist ручной** (~60 функций): арифметика, приведения, примитивные массивы.
+- **Whitelist ручной** (~150 функций): арифметика (знаковая и беззнаковая),
+  приведения, примитивные массивы.
   Стандартная библиотека Kotlin **не размечена** — открытый тикет
   [KT-70994](https://youtrack.jetbrains.com/issue/KT-70994). Пока он открыт, из
   `@NoAlloc`-функции нельзя позвать `println`, `Exception`, коллекции.
@@ -598,7 +604,7 @@ export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
 
 ## Статус
 
-`0.0.10` — alpha. API аннотации стабильно, набор проверок будет расширяться по мере
+`0.0.11` — alpha. API аннотации стабильно, набор проверок будет расширяться по мере
 разметки stdlib.
 
 ## Лицензия

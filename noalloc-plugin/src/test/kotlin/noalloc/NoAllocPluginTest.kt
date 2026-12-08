@@ -32,6 +32,25 @@ class NoAllocPluginTest {
         return output
     }
 
+    /**
+     * Есть ли в выводе компилятора нарушение `@NoAlloc`.
+     *
+     * Искать `NO_ALLOC_VIOLATION` бессмысленно: это имя фабрики диагностики, компилятор
+     * его не печатает (`-Xrender-internal-diagnostic-names` выключен). Текст ошибки —
+     * «содержит аллокации в теле» / «не помечен @NoAlloc» / «создаёт объект в куче».
+     * Из-за этой ошибки в проверках «должно быть чисто» стояло `!out.contains(...)`,
+     * которое не могло стать false НИКОГДА: тесты были зелёными при любом поведении
+     * плагина и не поймали ни одного из своих же регрессов.
+     */
+    private fun hasViolation(out: String): Boolean =
+        out.contains("NO_ALLOC_VIOLATION") ||
+            out.contains("содержит аллокации") ||
+            out.contains("не помечен @NoAlloc") ||
+            out.contains("создаёт объект в куче") ||
+            out.contains("лямбда создаёт объект") ||
+            out.contains("интерполяция") ||
+            out.contains("конструктор ")
+
     private fun apiJar(): File = File(
         System.getProperty("noalloc.apiJar")
             ?: error("не задано свойство noalloc.apiJar"),
@@ -78,7 +97,7 @@ class NoAllocPluginTest {
             """.trimIndent(),
             apiJar(), pluginJar(), tmp,
         )
-        assertTrue(!out.contains("NO_ALLOC_VIOLATION"), out)
+        assertTrue(!hasViolation(out), out)
     }
 
     @Test
@@ -101,7 +120,7 @@ class NoAllocPluginTest {
             """.trimIndent(),
             apiJar(), pluginJar(), tmp,
         )
-        assertTrue(!out.contains("NO_ALLOC_VIOLATION"), out)
+        assertTrue(!hasViolation(out), out)
     }
 
     @Test
@@ -121,7 +140,7 @@ class NoAllocPluginTest {
             """.trimIndent(),
             apiJar(), pluginJar(), tmp,
         )
-        assertTrue(!out.contains("NO_ALLOC_VIOLATION"), out)
+        assertTrue(!hasViolation(out), out)
     }
 
     @Test

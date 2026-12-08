@@ -549,6 +549,9 @@ property names the exact compiler the plugin was built for.
 | `0.0.10-kotlin2.4.20` | 2.4.20 |
 | `0.0.10-kotlin2.4.21` | 2.4.21 |
 | `0.0.10` | 2.5.0 |
+| `0.0.11-kotlin2.4.20` | 2.4.20 |
+| `0.0.11-kotlin2.4.21` | 2.4.21 |
+| `0.0.11` | 2.5.0 |
 
 ### Checking which versions are in Central
 
@@ -574,10 +577,13 @@ curl -s "https://repo1.maven.org/maven2/pw/binom/noalloc/noalloc-plugin/maven-me
 | `@NoAlloc` → `@NoAlloc` | silent |
 | `throw` | **error** |
 | `i++`, `toLong`, `xor`, `ushr`, `Int.plus` | silent (whitelist) |
+| `u shr 7`, `u and 0x7FuL`, `u >= 0x80uL`, `i.toULong()` (`UInt`/`ULong`/`UShort`/`UByte`) | silent (whitelist) |
+| `dst.fill(0, len)` on an array | silent (whitelist) |
 
 ## Boundaries — must read
 
-- **The whitelist is manual** (~60 functions): arithmetic, casts, primitive arrays.
+- **The whitelist is manual** (~150 functions): arithmetic (signed and unsigned),
+  casts, primitive arrays.
   The Kotlin standard library is **not annotated** — open ticket
   [KT-70994](https://youtrack.jetbrains.com/issue/KT-70994). While it is open, a
   `@NoAlloc` function cannot call `println`, `Exception`, or collections.
@@ -604,7 +610,7 @@ export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
 
 ## Status
 
-`0.0.10` — alpha. API of the annotation is stable, the set of checks will expand as the
+`0.0.11` — alpha. API of the annotation is stable, the set of checks will expand as the
 stdlib gets annotated.
 
 ## License
