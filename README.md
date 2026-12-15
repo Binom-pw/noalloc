@@ -548,6 +548,9 @@ property names the exact compiler the plugin was built for.
 | `0.0.12-kotlin2.4.20` | 2.4.20 |
 | `0.0.12-kotlin2.4.21` | 2.4.21 |
 | `0.0.12` | 2.5.0 |
+| `0.1.0-kotlin2.4.20` | 2.4.20 |
+| `0.1.0-kotlin2.4.21` | 2.4.21 |
+| `0.1.0` | 2.5.0 |
 
 ### Checking which versions are in Central
 
