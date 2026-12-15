@@ -39,8 +39,12 @@ error: конструктор Point создаёт объект в куче (н�
 
 | Артефакт | Что это | Кому нужен |
 |---|---|---|
-| `noalloc-api` | Аннотация `@NoAlloc`. Retention `BINARY` — в рантайм не попадает, в бинарнике её нет. | тебе, на этапе компиляции |
-| `noalloc-plugin` | Сам плагин компилятора. Грузится в `kotlinc` через `-Xplugin=`. | твоей сборке |
+| `noalloc-gradle-plugin` | Gradle-обёртка: сама подключает compiler-плагин ко всем Kotlin-компиляциям. | **тебе**, в `plugins { }` |
+| `noalloc-plugin` | Сам compiler-плагин. Обёртка подставляет его через `-Xplugin=`; при ручном `kotlinc`/`konanc` передаёшь сам. | подтягивается обёрткой, руками не нужен |
+
+Артефакта с аннотацией **больше нет**: проверка включается суффиксом имени `NoAlloc`,
+`@Suppress("NoAlloc")` или — в коде, написанном под старый `noalloc-api` (≤ 0.0.12) —
+аннотацией `@NoAlloc`, которую чекер всё ещё узнаёт по class id.
 
 Плагин — **не** рантайм-зависимость. Он не нужен потребителям твоей библиотеки и не
 должен попадать в их classpath. Это инструмент времени сборки.
@@ -89,39 +93,36 @@ FIR-API нестабилен: проверки @NoAlloc могут НЕ ВЫПО
 
 | Артефакт | Кому | Где |
 |---|---|---|
-| `noalloc-plugin` | **только тебе**, если собираешь сам плагин | этот репозиторий |
-| `noalloc-api` | проекту, который хочешь размечать | тянуть через `compileOnly` |
+| `noalloc-gradle-plugin` | **всякому потребителю** — одна строка в `plugins { }` | Maven Central |
+| `noalloc-plugin` | **только тебе**, если собираешь сам плагин или гоняешь `kotlinc` руками | этот репозиторий |
 
 ## Подключение (потребитель)
 
-Плагин тянется в **отдельную конфигурацию**, а не в обычную зависимость. Иначе Gradle
-положит его в classpath — а там ему не место, он нужен компилятору.
+Одна строка. Gradle-обёртка делает compiler-плагин частью каждой Kotlin-компиляции —
+jvm, native, metadata — без конфигураций и `freeCompilerArgs`:
 
 ```kotlin
-repositories {
-    mavenCentral()
-}
-
-// Отдельная конфигурация для jar-а плагина: он нужен компилятору, а не рантайму.
-val noallocPlugin: Configuration by configurations.creating
-
-dependencies {
-    // Аннотация — только для компиляции, в рантайм не едет (Retention.BINARY).
-    compileOnly("pw.binom.noalloc:noalloc-api:<версия>")
-    // Сам плагин — тоже только для компилятора.
-    noallocPlugin("pw.binom.noalloc:noalloc-plugin:<версия>")
-}
-
-tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask<*>>().configureEach {
-    // dependsOn: артефакт надо разрешить до старта компилятора.
-    dependsOn(noallocPlugin)
-    compilerOptions.freeCompilerArgs.addAll(
-        noallocPlugin.files.map { "-Xplugin=${it.absolutePath}" },
-    )
+plugins {
+    kotlin("jvm") version "<kotlin>"
+    id("pw.binom.noalloc") version "<noalloc>"
 }
 ```
 
-**Проверено на живом проекте:** с этим блоком `./gradlew compileKotlin` падает на
+Версия подставляемого артефакта `noalloc-plugin` генерируется из того же числа, что и
+версия самой обёртки, при сборке — разойтись физически не могут.
+
+<details>
+<summary>Голый kotlinc / konanc, без Gradle</summary>
+
+```bash
+kotlinc -Xplugin=noalloc-plugin-<версия>.jar App.kt
+```
+
+Или режим «без зависимостей вообще» — просто суффикс `NoAlloc` в имени. Пометка
+суффиксом работает **без всякого артефакта в classpath**.
+</details>
+
+**Проверено на живом проекте:** с этой строкой `./gradlew compileKotlin` падает на
 нарушениях и проходит на чистом коде.
 
 ### Проверка, что плагин реально подключился
@@ -147,17 +148,8 @@ fun probeNoAlloc(n: Int): Long { val p = Probe(n); return sink(p).toLong() }
 
 ## Kotlin/Native
 
-```bash
-# Аннотация как klib — собрать один раз из noalloc-api
-konanc -p library -o noalloc-api noalloc-api/src/main/kotlin/noalloc/NoAlloc.kt
-
-# Прогон
-konanc -Xplugin=noalloc-plugin-<версия>.jar \
-       -l noalloc-api.klib \
-       -opt -o app App.kt
-```
-
-Или режим «без зависимостей вообще» — просто суффикс `NoAlloc` в имени, без `-l`:
+Gradle-обёртка покрывает native-цели автоматически (тот же compiler-плагин работает в
+`konanc`). Вручную:
 
 ```bash
 konanc -Xplugin=noalloc-plugin-<версия>.jar -opt -o app App.kt
@@ -172,7 +164,7 @@ konanc -Xplugin=noalloc-plugin-<версия>.jar -opt -o app App.kt
 |---|---|---|
 | Суффикс имени | `fun hotNoAlloc(...)` | ничего, вообще без зависимостей |
 | `@Suppress` | `@Suppress("NoAlloc")` | ничего (штатный `kotlin.Suppress`) |
-| Аннотация | `@NoAlloc` | ничего (`Retention.BINARY`) |
+| Аннотация | `@NoAlloc` | ничего — наследие `noalloc-api` (≤ 0.0.12), всё ещё узнаётся |
 
 > **⚠️ `@Suppress("NoAlloc")` НЕ отключает проверку — он её ВКЛЮЧАЕТ.**
 >
@@ -435,13 +427,14 @@ konanc -opt -Xbinary=gc=noop -o app App.kt
 Публикация идёт в **Maven Central**, триггер — тег.
 
 ```bash
-./gradlew :noalloc-plugin:test          # 19 тестов: фикстуры через настоящий K2JVMCompiler
-git tag 0.0.10
-git push origin 0.0.10
+./gradlew test                                       # фикстуры через настоящий K2JVMCompiler
+git tag 0.1.0
+git push origin 0.1.0
 ```
 
 Workflow `.github/workflows/release.yml` гоняет тесты, сверяет количество тестов из XML,
-импортирует GPG-ключ и публикует оба артефакта.
+импортирует GPG-ключ и публикует оба артефакта (`noalloc-plugin` и
+`noalloc-gradle-plugin` + его plugin marker).
 
 Нужные секреты репозитория:
 
@@ -607,8 +600,10 @@ export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
 
 ## Статус
 
-`0.0.12` — alpha. API аннотации стабильно, набор проверок будет расширяться по мере
-разметки stdlib.
+`0.1.0` — alpha. API разметки стабилен (суффикс, `@Suppress`; старая аннотация
+`@NoAlloc` узнаётся для совместимости), набор проверок будет расширяться по мере
+разметки stdlib. Артефакт `noalloc-api` удалён в `0.1.0`: аннотация была единственным
+поводом тащить `kotlin-stdlib` в classpath потребителя.
 
 ## Лицензия
 

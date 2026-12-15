@@ -18,8 +18,8 @@ if (version == "unspecified") {
 }
 
 // Подпроекты наследуют координаты явно: Gradle НЕ копирует group/version
-// корня в подпроекты сам, а от них зависят имена jar'ов (тесты ищут
-// noalloc-api-<version>.jar) и координаты публикации.
+// корня в подпроекты сам, а от них зависят имена jar'ов и координаты
+// публикации.
 subprojects {
     group = rootProject.group
     version = rootProject.version

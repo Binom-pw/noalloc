@@ -22,8 +22,6 @@ import java.io.File
 class NoAllocSafeCallsTest {
 
     private fun compile(source: String, tmp: File): String {
-        val apiJar = File(System.getProperty("noalloc.apiJar") ?: "")
-            .also { require(it.exists()) { "нет jar аннотации: $it" } }
         val pluginJar = File(System.getProperty("noalloc.pluginJar") ?: "")
             .also { require(it.exists()) { "нет jar плагина: $it" } }
         val outDir = File(tmp, "classes").apply { mkdirs() }
@@ -32,7 +30,7 @@ class NoAllocSafeCallsTest {
         val code = K2JVMCompiler().exec(
             java.io.PrintStream(stream),
             "-no-stdlib", "-no-reflect",
-            "-classpath", System.getProperty("java.class.path") + File.pathSeparator + apiJar.absolutePath,
+            "-classpath", System.getProperty("java.class.path"),
             "-Xplugin=${pluginJar.absolutePath}",
             "-d", outDir.absolutePath,
             srcFile.absolutePath,
@@ -46,13 +44,13 @@ class NoAllocSafeCallsTest {
     private fun assertClean(out: String) = assertTrue(
         !out.contains("NO_ALLOC_VIOLATION") &&
             !out.contains("содержит аллокации") &&
-            !out.contains("не помечен @NoAlloc") &&
+            !out.contains("не помечен") &&
             !out.contains("создаёт объект"),
         out,
     )
 
     private fun assertViolation(out: String) = assertTrue(
-        out.contains("содержит аллокации") || out.contains("не помечен @NoAlloc") ||
+        out.contains("содержит аллокации") || out.contains("не помечен") ||
             out.contains("создаёт объект") || out.contains("лямбда"),
         out,
     )
@@ -61,14 +59,13 @@ class NoAllocSafeCallsTest {
     fun `Int toUInt - верхнеуровневая конверсия, не аллокация`(@TempDir tmp: File) = assertClean(
         compile(
             """
-            import noalloc.NoAlloc
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun widen(x: Int): UInt = x.toUInt()
 
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun widenL(x: Long): ULong = x.toULong()
 
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun narrow(b: Int): UByte = b.toUByte()
             """.trimIndent(), tmp,
         ),
@@ -78,11 +75,10 @@ class NoAllocSafeCallsTest {
     fun `арифметика Double и Float - не аллокация`(@TempDir tmp: File) = assertClean(
         compile(
             """
-            import noalloc.NoAlloc
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun mix(a: Double, b: Float): Double = a * b + a - b.toDouble()
 
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun clamp(x: Double): Double = x.coerceIn(0.0, 1.0)
             """.trimIndent(), tmp,
         ),
@@ -92,14 +88,13 @@ class NoAllocSafeCallsTest {
     fun `runCatching без аллокаций в лямбде - не аллокация`(@TempDir tmp: File) = assertClean(
         compile(
             """
-            import noalloc.NoAlloc
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun parseQ(x: Int): Int = runCatching { x * 2 }.getOrElse { 0 }
 
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun pick(x: Int): Int = x.takeIf { it > 0 } ?: 0
 
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun twice(n: Int, sink: IntArray): Int {
                 var acc = 0
                 repeat(n) { sink[it] = it }
@@ -121,9 +116,8 @@ class NoAllocSafeCallsTest {
     fun `аллокация внутри лямбды runCatching - ошибка`(@TempDir tmp: File) = assertViolation(
         compile(
             """
-            import noalloc.NoAlloc
             class Box(val v: Int)
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun bad(x: Int): Int = runCatching { Box(x).v }.getOrElse { 0 }
             """.trimIndent(), tmp,
         ),
@@ -133,8 +127,7 @@ class NoAllocSafeCallsTest {
     fun `forEach по списку - по-прежнему ошибка`(@TempDir tmp: File) = assertViolation(
         compile(
             """
-            import noalloc.NoAlloc
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun sum(list: List<Int>): Int {
                 var acc = 0
                 list.forEach { acc += it }
@@ -148,8 +141,7 @@ class NoAllocSafeCallsTest {
     fun `IntProgression iterator - по-прежнему ошибка`(@TempDir tmp: File) = assertViolation(
         compile(
             """
-            import noalloc.NoAlloc
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun sum(n: Int): Int {
                 var acc = 0
                 for (i in 0 until n) acc += i
@@ -163,8 +155,7 @@ class NoAllocSafeCallsTest {
     fun `copyOfRange - по-прежнему ошибка`(@TempDir tmp: File) = assertViolation(
         compile(
             """
-            import noalloc.NoAlloc
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun tail(data: IntArray): IntArray = data.copyOfRange(1, data.size)
             """.trimIndent(), tmp,
         ),

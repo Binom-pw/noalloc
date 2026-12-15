@@ -15,14 +15,14 @@ import java.io.File
  */
 class NoAllocPluginTest {
 
-    private fun compile(source: String, apiJar: File, pluginJar: File, outDir: File): String {
+    private fun compile(source: String, pluginJar: File, outDir: File): String {
         val srcFile = File(outDir.parentFile, "Fixture.kt").apply { writeText(source) }
         val stream = java.io.ByteArrayOutputStream()
         val compiler = K2JVMCompiler()
         val code = compiler.exec(
             java.io.PrintStream(stream),
             "-no-stdlib", "-no-reflect",
-            "-classpath", System.getProperty("java.class.path") + File.pathSeparator + apiJar.absolutePath,
+            "-classpath", System.getProperty("java.class.path"),
             "-Xplugin=${pluginJar.absolutePath}",
             "-d", outDir.absolutePath,
             srcFile.absolutePath,
@@ -37,7 +37,7 @@ class NoAllocPluginTest {
      *
      * Искать `NO_ALLOC_VIOLATION` бессмысленно: это имя фабрики диагностики, компилятор
      * его не печатает (`-Xrender-internal-diagnostic-names` выключен). Текст ошибки —
-     * «содержит аллокации в теле» / «не помечен @NoAlloc» / «создаёт объект в куче».
+     * «содержит аллокации в теле» / «не помечен» / «создаёт объект в куче».
      * Из-за этой ошибки в проверках «должно быть чисто» стояло `!out.contains(...)`,
      * которое не могло стать false НИКОГДА: тесты были зелёными при любом поведении
      * плагина и не поймали ни одного из своих же регрессов.
@@ -45,16 +45,11 @@ class NoAllocPluginTest {
     private fun hasViolation(out: String): Boolean =
         out.contains("NO_ALLOC_VIOLATION") ||
             out.contains("содержит аллокации") ||
-            out.contains("не помечен @NoAlloc") ||
+            out.contains("не помечен") ||
             out.contains("создаёт объект в куче") ||
             out.contains("лямбда создаёт объект") ||
             out.contains("интерполяция") ||
             out.contains("конструктор ")
-
-    private fun apiJar(): File = File(
-        System.getProperty("noalloc.apiJar")
-            ?: error("не задано свойство noalloc.apiJar"),
-    ).also { require(it.exists()) { "нет jar аннотации: $it" } }
 
     private fun pluginJar(): File = File(
         System.getProperty("noalloc.pluginJar")
@@ -65,13 +60,12 @@ class NoAllocPluginTest {
     fun `конструктор объекта в помеченной функции - ошибка`(@TempDir tmp: File) {
         val out = compile(
             """
-            import noalloc.NoAlloc
             class Point(val x: Int)
             fun sink(p: Point): Int = p.x
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun bad(n: Int): Long { val p = Point(n); return sink(p).toLong() }
             """.trimIndent(),
-            apiJar(), pluginJar(), tmp,
+            pluginJar(), tmp,
         )
         assertTrue(out.contains("NO_ALLOC_VIOLATION") || out.contains("создаёт объект в куче"), out)
     }
@@ -83,8 +77,7 @@ class NoAllocPluginTest {
         // чек-суммы и компрессоры. Поймано на compression-kmp (04.12.2026).
         val out = compile(
             """
-            import noalloc.NoAlloc
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun checksum(data: ByteArray, len: Int): Int {
                 var s = 0
                 var i = 0
@@ -95,7 +88,7 @@ class NoAllocPluginTest {
                 return s
             }
             """.trimIndent(),
-            apiJar(), pluginJar(), tmp,
+            pluginJar(), tmp,
         )
         assertTrue(!hasViolation(out), out)
     }
@@ -106,8 +99,7 @@ class NoAllocPluginTest {
         // в конце) — то есть половину компрессионного кода. Поймано на compression-kmp.
         val out = compile(
             """
-            import noalloc.NoAlloc
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun crc(data: ByteArray, len: Int): Int {
                 var c = -1
                 var i = 0
@@ -118,7 +110,7 @@ class NoAllocPluginTest {
                 return c.inv()
             }
             """.trimIndent(),
-            apiJar(), pluginJar(), tmp,
+            pluginJar(), tmp,
         )
         assertTrue(!hasViolation(out), out)
     }
@@ -129,8 +121,7 @@ class NoAllocPluginTest {
         // промежуточный буфер — то есть весь streaming-код целиком.
         val out = compile(
             """
-            import noalloc.NoAlloc
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun transfer(src: ByteArray, dst: ByteArray, len: Int): Int {
                 if (len > dst.size) return 0
                 src.copyInto(dst, 0, 0, len)
@@ -138,7 +129,7 @@ class NoAllocPluginTest {
                 return len
             }
             """.trimIndent(),
-            apiJar(), pluginJar(), tmp,
+            pluginJar(), tmp,
         )
         assertTrue(!hasViolation(out), out)
     }
@@ -147,15 +138,14 @@ class NoAllocPluginTest {
     fun `чистая функция без аллокаций - компилируется`(@TempDir tmp: File) {
         val out = compile(
             """
-            import noalloc.NoAlloc
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun ok(n: Int, acc: Long): Long {
                 var s = acc; var i = 0
                 while (i < n) { s = (s * 31L + i.toLong()) or 1L; i++ }
                 return s
             }
             """.trimIndent(),
-            apiJar(), pluginJar(), tmp,
+            pluginJar(), tmp,
         )
         assertTrue(!out.contains("NoAlloc") || !out.contains("error"), out)
     }
@@ -164,16 +154,15 @@ class NoAllocPluginTest {
     fun `локальный не-убегающий объект - не ошибка`(@TempDir tmp: File) {
         val out = compile(
             """
-            import noalloc.NoAlloc
             class Box(val v: Int)
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun ok(n: Int): Long {
                 var s = 0L; var i = 0
                 while (i < n) { val b = Box(i); s += b.v.toLong(); i++ }
                 return s
             }
             """.trimIndent(),
-            apiJar(), pluginJar(), tmp,
+            pluginJar(), tmp,
         )
         assertTrue(!out.contains("создаёт объект в куче"), out)
     }
@@ -186,7 +175,7 @@ class NoAllocPluginTest {
             fun sink(p: P): Int = p.x
             fun badNoAlloc(n: Int): Long { val p = P(n); return sink(p).toLong() }
             """.trimIndent(),
-            apiJar(), pluginJar(), tmp,
+            pluginJar(), tmp,
         )
         assertTrue(out.contains("создаёт объект в куче"), out)
     }
@@ -200,7 +189,7 @@ class NoAllocPluginTest {
             @Suppress("NoAlloc")
             fun bad(n: Int): Long { val p = P(n); return sink(p).toLong() }
             """.trimIndent(),
-            apiJar(), pluginJar(), tmp,
+            pluginJar(), tmp,
         )
         assertTrue(out.contains("создаёт объект в куче"), out)
     }
@@ -209,11 +198,10 @@ class NoAllocPluginTest {
     fun `интерполяция строк в помеченной функции - ошибка`(@TempDir tmp: File) {
         val out = compile(
             """
-            import noalloc.NoAlloc
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun bad(n: Int): Int { val s = "v=${'$'}n"; return s.length }
             """.trimIndent(),
-            apiJar(), pluginJar(), tmp,
+            pluginJar(), tmp,
         )
         assertTrue(out.contains("интерполяция"), out)
     }
@@ -222,13 +210,12 @@ class NoAllocPluginTest {
     fun `константная конкатенация - не ошибка`(@TempDir tmp: File) {
         val out = compile(
             """
-            import noalloc.NoAlloc
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun ok(n: Int): Int { var s = 0; var i = 0
                 while (i < n) { val t = "abc" + "def"; s += t.length; i++ }
                 return s }
             """.trimIndent(),
-            apiJar(), pluginJar(), tmp,
+            pluginJar(), tmp,
         )
         assertTrue(!out.contains("интерполяция"), out)
     }
@@ -241,8 +228,7 @@ class NoAllocPluginTest {
         // прогрева): такой require даёт РОВНО 0 байт на вызов, объект-замыкание не создаётся.
         val out = compile(
             """
-            import noalloc.NoAlloc
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun guarded(n: Int, len: Int): Int {
                 require(len >= 0) { "len must not be negative: ${'$'}len" }
                 require(n >= 0)
@@ -250,7 +236,7 @@ class NoAllocPluginTest {
                 return n + len
             }
             """.trimIndent(),
-            apiJar(), pluginJar(), tmp,
+            pluginJar(), tmp,
         )
         assertTrue(!out.contains("лямбда создаёт объект"), out)
         assertTrue(!out.contains("интерполяция"), out)
@@ -263,14 +249,13 @@ class NoAllocPluginTest {
         // замечать лямбды вообще, то есть ослеп, а не поумнел.
         val out = compile(
             """
-            import noalloc.NoAlloc
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun stored(n: Int): Int {
                 val f: (Int) -> Int = { it + n }
                 return f(n)
             }
             """.trimIndent(),
-            apiJar(), pluginJar(), tmp,
+            pluginJar(), tmp,
         )
         assertTrue(out.contains("лямбда") || out.contains("NO_ALLOC_VIOLATION"), out)
     }
@@ -282,10 +267,9 @@ class NoAllocPluginTest {
         // компрессия на JVM. Замерено: 0 байт на вызов в устойчивом режиме.
         val out = compile(
             """
-            import noalloc.NoAlloc
             import java.util.zip.Deflater
             import java.util.zip.Inflater
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun pump(deflater: Deflater, inflater: Inflater, buf: ByteArray): Int {
                 deflater.setInput(buf, 0, buf.size)
                 val a = deflater.deflate(buf, 0, buf.size, Deflater.NO_FLUSH)
@@ -294,7 +278,7 @@ class NoAllocPluginTest {
                 return a + b + if (deflater.finished()) 1 else 0
             }
             """.trimIndent(),
-            apiJar(), pluginJar(), tmp,
+            pluginJar(), tmp,
         )
         assertTrue(!out.contains("java.util.zip"), out)
     }

@@ -40,8 +40,12 @@ Two artifacts:
 
 | Artifact | What it is | Who needs it |
 |---|---|---|
-| `noalloc-api` | The `@NoAlloc` annotation. Retention is `BINARY` — it never reaches the runtime, the binary does not contain it. | you, at compile time |
-| `noalloc-plugin` | The compiler plugin itself. Loaded into `kotlinc` via `-Xplugin=`. | your build |
+| `noalloc-gradle-plugin` | Gradle wrapper: applies the compiler plugin to every Kotlin compilation automatically. | **you**, in `plugins { }` |
+| `noalloc-plugin` | The compiler plugin itself. The Gradle wrapper injects it via `-Xplugin=`; with plain `kotlinc`/`konanc` you pass it yourself. | pulled in by the wrapper, never by hand |
+
+There is **no annotation artifact**: the check is enabled by the `NoAlloc` name suffix,
+by `@Suppress("NoAlloc")`, or — for code written against the old `noalloc-api` (≤ 0.0.12) —
+by the `@NoAlloc` annotation, which the checker still recognises by class id.
 
 The plugin is **not** a runtime dependency. It is not needed by the consumers of your
 library, and it does not belong in their classpath. It is a build-time instrument.
@@ -91,40 +95,37 @@ version scheme.
 
 | Artifact | Audience | Where |
 |---|---|---|
-| `noalloc-plugin` | **only you**, if you are building the plugin itself | this repository |
-| `noalloc-api` | the project you want to annotate | pull it with `compileOnly` |
+| `noalloc-gradle-plugin` | **every consumer** — one line in `plugins { }` | Maven Central |
+| `noalloc-plugin` | **only you**, if you are building the plugin itself, or drive `kotlinc` by hand | this repository |
 
 ## Connecting (consumer)
 
-The plugin is pulled into a **separate configuration**, not into a regular dependency.
-Otherwise Gradle would put it on the classpath — and it must not be there, it belongs
-to the compiler.
+One line. The Gradle wrapper makes the compiler plugin part of every Kotlin
+compilation — jvm, native, metadata — with no configurations and no
+`freeCompilerArgs`:
 
 ```kotlin
-repositories {
-    mavenCentral()
-}
-
-// A dedicated configuration for the plugin JAR: the compiler needs it, the runtime does not.
-val noallocPlugin: Configuration by configurations.creating
-
-dependencies {
-    // Annotation: compile time only, does not travel to the runtime (BINARY retention).
-    compileOnly("pw.binom.noalloc:noalloc-api:<version>")
-    // The plugin itself: also for the compiler only.
-    noallocPlugin("pw.binom.noalloc:noalloc-plugin:<version>")
-}
-
-tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask<*>>().configureEach {
-    // dependsOn: the artifact must be resolved before the compiler starts.
-    dependsOn(noallocPlugin)
-    compilerOptions.freeCompilerArgs.addAll(
-        noallocPlugin.files.map { "-Xplugin=${it.absolutePath}" },
-    )
+plugins {
+    kotlin("jvm") version "<kotlin>"
+    id("pw.binom.noalloc") version "<noalloc>"
 }
 ```
 
-**Verified on a live project:** with this block `./gradlew compileKotlin` fails on
+The version of the injected `noalloc-plugin` artifact is generated from the same
+number as the wrapper itself at build time — the two can never diverge.
+
+<details>
+<summary>Plain kotlinc / konanc, without Gradle</summary>
+
+```bash
+kotlinc -Xplugin=noalloc-plugin-<version>.jar App.kt
+```
+
+Or the "no dependencies at all" mode — just the `NoAlloc` suffix in the name.
+Marking by name suffix works **without any artifact on the classpath**.
+</details>
+
+**Verified on a live project:** with this line `./gradlew compileKotlin` fails on
 violations and passes on clean code.
 
 ### Verifying the plugin actually loaded
@@ -150,17 +151,8 @@ Connecting a plugin without this step proves nothing.
 
 ## Kotlin/Native
 
-```bash
-# The annotation as a klib — build once from noalloc-api
-konanc -p library -o noalloc-api noalloc-api/src/main/kotlin/noalloc/NoAlloc.kt
-
-# Run
-konanc -Xplugin=noalloc-plugin-<version>.jar \
-       -l noalloc-api.klib \
-       -opt -o app App.kt
-```
-
-Or the "no dependencies at all" mode — just the `NoAlloc` suffix in the name, no `-l`:
+The Gradle wrapper covers native targets automatically (the same compiler plugin
+runs in `konanc`). By hand:
 
 ```bash
 konanc -Xplugin=noalloc-plugin-<version>.jar -opt -o app App.kt
@@ -175,7 +167,7 @@ cheapest way to use the plugin in a project that cannot add dependencies.
 |---|---|---|
 | Name suffix | `fun hotNoAlloc(...)` | nothing, no dependencies at all |
 | `@Suppress` | `@Suppress("NoAlloc")` | nothing (the standard `kotlin.Suppress`) |
-| Annotation | `@NoAlloc` | nothing (`Retention.BINARY`) |
+| Annotation | `@NoAlloc` | nothing — legacy of `noalloc-api` (≤ 0.0.12), still recognised |
 
 > **⚠️ `@Suppress("NoAlloc")` does NOT disable the check — it ENABLES it.**
 >
@@ -441,13 +433,14 @@ grows, and the growth is visible in `Maximum resident set size`:
 Publication goes to **Maven Central**, triggered by a tag.
 
 ```bash
-./gradlew :noalloc-plugin:test          # 19 tests: fixtures through a real K2JVMCompiler
-git tag 0.0.10
-git push origin 0.0.10
+./gradlew test                                       # fixtures through a real K2JVMCompiler
+git tag 0.1.0
+git push origin 0.1.0
 ```
 
 The workflow `.github/workflows/release.yml` runs tests, verifies the test count from
-XML, imports the GPG key, and publishes both artifacts.
+XML, imports the GPG key, and publishes both artifacts (`noalloc-plugin` and
+`noalloc-gradle-plugin` + its plugin marker).
 
 Required repository secrets:
 
@@ -613,8 +606,10 @@ export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
 
 ## Status
 
-`0.0.12` — alpha. API of the annotation is stable, the set of checks will expand as the
-stdlib gets annotated.
+`0.1.0` — alpha. The marking API is stable (suffix, `@Suppress`; the old `@NoAlloc`
+annotation is recognised for compatibility), the set of checks will expand as the
+stdlib gets annotated. `noalloc-api` was removed in `0.1.0`: the annotation was the
+only reason the plugin dragged `kotlin-stdlib` into the consumer's classpath.
 
 ## License
 

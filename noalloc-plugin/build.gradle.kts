@@ -16,9 +16,15 @@ kotlin {
 dependencies {
     // Компилятор — compileOnly: плагин грузится внутрь kotlinc, свою копию тащить нельзя.
     compileOnly(libs.kotlin.compiler.embeddable)
+    // Stdlib есть внутри kotlinc; в публикуемый POM её тащить нельзя (gradle.properties
+    // выключает default-зависимость), но на compile-классpath она нужна.
+    compileOnly(libs.kotlin.stdlib)
 
     // Для тестов — нужен полноценный компилятор, чтобы гонять чекер на фикстурах.
     testImplementation(libs.kotlin.compiler.embeddable)
+    // Фикстуры компилируются с -no-stdlib: stdlib обязана лежать на classpath
+    // компилятора явно (в публикуемый POM не попадает — gradle.properties).
+    testImplementation(libs.kotlin.stdlib)
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
@@ -74,13 +80,8 @@ tasks.matching { it.name == "sourcesJar" }.configureEach {
 
 tasks.test {
     useJUnitPlatform()
-    // Тесты гоняют настоящий K2JVMCompiler с плагином, поэтому нужны СОБРАННЫЕ jar'ы.
-    dependsOn(tasks.named("jar"), project(":noalloc-api").tasks.named("jar"))
-    systemProperty(
-        "noalloc.apiJar",
-        project(":noalloc-api").layout.buildDirectory.file("libs/noalloc-api-${project.version}.jar")
-            .get().asFile.absolutePath,
-    )
+    // Тесты гоняют настоящий K2JVMCompiler с плагином, поэтому нужен СОБРАННЫЙ jar.
+    dependsOn(tasks.named("jar"))
     systemProperty(
         "noalloc.pluginJar",
         layout.buildDirectory.file("libs/noalloc-plugin-${project.version}.jar").get().asFile.absolutePath,
@@ -133,7 +134,7 @@ val distZip by tasks.registering(Zip::class) {
     archiveFileName.set("noalloc-plugin-${project.version}.zip")
     destinationDirectory.set(layout.buildDirectory.dir("dist"))
     from(tasks.jar)
-    from(project(":noalloc-api").tasks.named("jar"))
+    from(project(":noalloc-gradle-plugin").tasks.named("jar"))
     from(rootProject.layout.projectDirectory.file("README.md"))
     from(rootProject.layout.projectDirectory.file("README.ru.md"))
 }

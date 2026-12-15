@@ -22,8 +22,6 @@ import java.io.File
 class NoAllocUnsignedInlineTest {
 
     private fun compile(source: String, tmp: File): String {
-        val apiJar = File(System.getProperty("noalloc.apiJar") ?: "")
-            .also { require(it.exists()) { "нет jar аннотации: $it" } }
         val pluginJar = File(System.getProperty("noalloc.pluginJar") ?: "")
             .also { require(it.exists()) { "нет jar плагина: $it" } }
         val outDir = File(tmp, "classes").apply { mkdirs() }
@@ -32,7 +30,7 @@ class NoAllocUnsignedInlineTest {
         val code = K2JVMCompiler().exec(
             java.io.PrintStream(stream),
             "-no-stdlib", "-no-reflect",
-            "-classpath", System.getProperty("java.class.path") + File.pathSeparator + apiJar.absolutePath,
+            "-classpath", System.getProperty("java.class.path"),
             "-Xplugin=${pluginJar.absolutePath}",
             "-d", outDir.absolutePath,
             srcFile.absolutePath,
@@ -53,7 +51,7 @@ class NoAllocUnsignedInlineTest {
     private fun assertClean(out: String) = assertTrue(
         !out.contains("NO_ALLOC_VIOLATION") &&
             !out.contains("содержит аллокации") &&
-            !out.contains("не помечен @NoAlloc"),
+            !out.contains("не помечен"),
         out,
     )
 
@@ -61,8 +59,7 @@ class NoAllocUnsignedInlineTest {
     fun `сдвиг ULong - не аллокация`(@TempDir tmp: File) = assertClean(
         compile(
             """
-            import noalloc.NoAlloc
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun shift(x: ULong): ULong = x shr 3
             """.trimIndent(), tmp,
         ),
@@ -72,8 +69,7 @@ class NoAllocUnsignedInlineTest {
     fun `маска ULong - не аллокация`(@TempDir tmp: File) = assertClean(
         compile(
             """
-            import noalloc.NoAlloc
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun mask(x: ULong): ULong = x and 0x7FuL
             """.trimIndent(), tmp,
         ),
@@ -83,8 +79,7 @@ class NoAllocUnsignedInlineTest {
     fun `UInt в ULong - не аллокация`(@TempDir tmp: File) = assertClean(
         compile(
             """
-            import noalloc.NoAlloc
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun widen(x: UInt): ULong = x.toULong()
             """.trimIndent(), tmp,
         ),
@@ -95,8 +90,7 @@ class NoAllocUnsignedInlineTest {
         compile(
             // Дословная форма из link: Varint.sizeOfULong.
             """
-            import noalloc.NoAlloc
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun sizeOf(value: ULong): Int {
                 var rest = value
                 var size = 1
@@ -114,8 +108,7 @@ class NoAllocUnsignedInlineTest {
     fun `сравнение и инкремент ULong - не аллокация`(@TempDir tmp: File) = assertClean(
         compile(
             """
-            import noalloc.NoAlloc
-            @NoAlloc
+            @Suppress("NoAlloc")
             fun loop(start: ULong, stop: ULong): Int {
                 var i = start
                 var n = 0

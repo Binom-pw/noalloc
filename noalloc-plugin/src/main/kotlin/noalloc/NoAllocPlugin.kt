@@ -39,10 +39,11 @@ object Errors : KtDiagnosticsContainer() {
 }
 
 /**
- * Проверяет обещание «нет аллокаций в кучу» для функций, помеченных одним из трёх способов:
+ * Проверяет обещание «нет аллокаций в кучу» для функций, помеченных одним из способов:
  *  1. суффикс имени `NoAlloc` — вообще без зависимостей;
- *  2. аннотация `noalloc.NoAlloc` (Retention.BINARY, в рантайм не едет);
- *  3. `@Suppress("NoAlloc")` — штатная аннотация stdlib.
+ *  2. `@Suppress("NoAlloc")` — штатная аннотация stdlib;
+ *  3. аннотация `noalloc.NoAlloc` — исторический способ (артефакт noalloc-api
+ *     удалён в 0.1.0; детекция по ClassId оставлена для совместимости).
  */
 class NoAllocChecker(session: FirSession) :
     FirDeclarationChecker<FirNamedFunction>(MppCheckerKind.Common) {

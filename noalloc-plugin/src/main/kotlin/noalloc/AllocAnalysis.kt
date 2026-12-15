@@ -175,7 +175,7 @@ internal class AllocAnalysis(private val session: FirSession) {
             else "inline-функция $calleeId содержит аллокации в теле"
         }
 
-        return "вызов $calleeId не помечен @NoAlloc (или суффиксом NoAlloc)"
+        return "вызов $calleeId не помечен (суффикс NoAlloc, @NoAlloc или @Suppress(\"NoAlloc\"))"
     }
 
     @OptIn(SymbolInternals::class)

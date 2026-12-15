@@ -81,7 +81,7 @@ jobs:
           echo "Базовая: $BASE | Kotlin: $K | Публикуемая версия: $V"
 
       - name: Test
-        run: ./gradlew :noalloc-plugin:test --no-daemon --stacktrace -PkotlinVersion=${{ matrix.kotlin }}
+        run: ./gradlew :noalloc-plugin:test :noalloc-gradle-plugin:test --no-daemon --stacktrace -PkotlinVersion=${{ matrix.kotlin }}
 
       - name: Verify generated version matches
         shell: bash
@@ -102,7 +102,8 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           import glob, sys, xml.etree.ElementTree as ET
-          files = glob.glob('noalloc-plugin/build/test-results/test/*.xml')
+          files = (glob.glob('noalloc-plugin/build/test-results/test/*.xml') +
+                   glob.glob('noalloc-gradle-plugin/build/test-results/test/*.xml'))
           t = f = e = s = 0
           for p in files:
               r = ET.parse(p).getroot()
