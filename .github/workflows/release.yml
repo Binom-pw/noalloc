@@ -149,6 +149,11 @@ jobs:
             -PsigningInMemoryKeyId="$SHORT_KEY_ID" \
             -PsigningInMemoryKeyPassword="$GPG_PASSWORD"
 
+      - name: Build distribution zip
+        run: ./gradlew :noalloc-plugin:assemble --no-daemon --stacktrace \
+          -Pversion=${{ steps.ver.outputs.version }} \
+          -PkotlinVersion=${{ matrix.kotlin }}
+
       - name: Upload distribution zip
         uses: actions/upload-artifact@v4
         with:
